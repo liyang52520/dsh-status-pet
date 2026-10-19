@@ -2,8 +2,9 @@
 
 A tiny pixel-art whale maid who lives in the DSH composer dock and shows you
 what your agent is doing — sleeping, thinking, running tools, waiting for your
-approval, or just being done.  Click her and the big picture pops up: a pettable
-panel with the full-body animation.
+approval, or just being done.  Click her and a little **Tamagotchi** pops up: a
+green screen with two care meters, three keys (A 抚摸 / B 状态 / C 喂食) and the
+same full-body animation the dock is playing, scaled down to fit the screen.
 
 ---
 
@@ -12,7 +13,7 @@ panel with the full-body animation.
 | Where | Size | What |
 |---|---|---|
 | Dock pill | 16 CSS px of art | the pet as a pure status read-out |
-| Click popup | 64 CSS px of art | the full animated body + every interaction |
+| Click popup | 32 CSS px of art | the pet's machine: LCD + care meters + 3 keys + info page |
 | Settings tab | 1:1 / LIVE_ZOOM | skin cards, state ↔ action assignment, the action viewer |
 
 ---
@@ -29,7 +30,8 @@ src/
                assignment diff, persistence, resolution, built-in catalog (15 MB)
   player/      pure playback: rotation policy, tick reducer, lead/follow channel
   platform/    host adapters: clock (rAF), visibility, raster, bitmaps, theme
-  view/        React: PetCanvas (the ONE playing element), dock, popup, settings
+  view/        React: PetCanvas (the ONE playing element), dock (pill + the
+               Tamagotchi popup + its pure care module), settings
 test/          the gate: node --test over the pure layers (no browser)
 ```
 
@@ -61,12 +63,18 @@ maths.  What it cannot see — how she actually moves — is the manual checklis
 ```json
 { "v": 1, "skin": "whale-chan",
   "assignments": { "whale-chan": { "tool": ["xie-daima"] } },
-  "dockText": "right", "dockLineWidth": "medium" }
+  "dockText": "right", "dockLineWidth": "medium",
+  "care": { "full": 89, "fullAt": 1792144943818, "joy": 77, "joyAt": 1792144781551 } }
 ```
 
 The artwork (15 MB of pixel data) is never stored — only a handful of action ids.
 The diff is written against the authored assignment, so a state the user never
 touched keeps following the artwork.
+
+`care` is the popup pet's own tummy/mood: a level plus **the instant that level
+was recorded**, so it never needs a timer — closing the popup, reloading or
+coming back tomorrow all read the same honest number (see `view/dock/care.ts`).
+It says nothing about the agent; the truth about the agent is the status line.
 
 ---
 

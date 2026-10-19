@@ -53,17 +53,73 @@ export const THEME = [
   '@keyframes statusPetScroll{0%,12%{transform:translateX(0)}88%,100%{transform:translateX(min(0px,calc(var(--status-pet-line-w) - 100%)))}}',
   // Visually hidden, still announced: the popup's live region.
   '.status-pet-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;}',
-  '.status-pet-popup{position:fixed;z-index:70;box-sizing:border-box;cursor:pointer;user-select:none;background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);box-shadow:var(--dsw-elevation-panel);padding:9px 9px 8px;display:flex;flex-direction:column;align-items:center;gap:5px;}',
-  '.status-pet-popup-preview{border:none;background:transparent;cursor:pointer;line-height:0;border-radius:var(--dsw-radius-md);padding:4px;font-family:inherit;}',
-  '.status-pet-popup-preview:hover{background:var(--dsw-alias-interactive-bg-hover);}',
-  '.status-pet-popup-preview:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px;}',
-  // 弹窗字幕：和 dock 一样是固定宽度 —— 台词在弹窗里也每 7~9 秒换一次，宽度跟
-  // 着内容走的话，锚在宠物上的面板会跟着一胀一缩。 悬浮层不跟 dock 的窄/中/宽走，
-  // 但它**是面板里最宽的东西**：预览只有 80px 的身体，字幕框却曾经是 200px，于是
-  // 面板比它展示的宠物宽出一大截，左右各空 60 多像素。 所以框收窄到 `POPUP_LINE_W`
-  // ——面板跟着收，宠物在面板里的占比就上来了。 短句居中（`margin:0 auto`），长句
-  // 解掉钳制后从左滚（`line-height` 与 dock 的 16px 一致）。
-  '.status-pet-popup-title{--status-pet-line-w:' + POPUP_LINE_W + ';box-sizing:border-box;width:var(--status-pet-line-w);overflow:hidden;font-size:12px;line-height:16px;white-space:nowrap;color:var(--dsw-alias-label-secondary);}',
+  // 弹窗 = 她的小机器（拓麻歌子）：一块液晶屏 + 三颗键。 面板宽度仍然由**字幕框**
+  // 决定 —— 屏宽 = 字幕框 + 屏的内边距，所以面板和以前一样窄，变小的只有屏里的
+  // 宠物（LCD_ZOOM，32 CSS px 的画）；腾出来的地方放仪表、信息页和按键。
+  // 面板锚在宠物上，一胀一缩就得重新量位置，所以屏里所有覆盖层都画在**固定高度**
+  // 的舞台里，翻页/喂食都不会让液晶长高。
+  '.status-pet-popup{position:fixed;z-index:70;box-sizing:border-box;cursor:pointer;user-select:none;background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);box-shadow:var(--dsw-elevation-panel);padding:8px 8px 7px;display:flex;flex-direction:column;align-items:center;gap:5px;}',
+  '.status-pet-tama{display:flex;flex-direction:column;gap:5px;align-items:center;min-width:0;}',
+  // 液晶：绿底 + 内阴影（一块玻璃）。 颜色写死是有意的 —— 它是一块**屏**，不是宿主的
+  // 设计令牌；深色主题里这块绿反而成了辨识度。
+  '.status-pet-tama-screen{box-sizing:border-box;display:flex;flex-direction:column;gap:3px;padding:4px 5px;border-radius:7px;background-image:var(--status-pet-scan),linear-gradient(#adc06d,#93a758);box-shadow:inset 0 0 0 1px rgba(47,58,24,.45),inset 0 3px 6px rgba(47,58,24,.25),0 1px 0 rgba(255,255,255,.35);--status-pet-scan:repeating-linear-gradient(0deg,rgba(255,255,255,.055) 0 1px,transparent 1px 2px);}',
+  // 仪表：墨色的填充 + 液晶暗纹的轨道。 刻意**不跟状态染色** —— 屏上另有一行真话
+  // （信息页），两种颜色混起来就分不清"她饿了"和"你被拦住了"。
+  '.status-pet-tama-hud{display:flex;gap:6px;align-items:center;}',
+  '.status-pet-tama-meter{display:flex;align-items:center;gap:3px;flex:1 1 auto;min-width:0;}',
+  '.status-pet-tama-meter-label{flex:none;font-size:9px;line-height:11px;color:#3c4a1c;}',
+  '.status-pet-tama-meter-track{flex:1 1 auto;min-width:0;height:4px;border-radius:2px;background:rgba(60,74,28,.26);overflow:hidden;}',
+  '.status-pet-tama-meter-fill{display:block;height:100%;background:#3c4a1c;}',
+  '.status-pet-tama-meter.low .status-pet-tama-meter-label{color:#7a3a0c;}',
+  '.status-pet-tama-meter.low .status-pet-tama-meter-fill{background:#7a3a0c;}',
+  // 舞台：固定 44px，宠物站在底下的地面上。 信息页/食物/爱心都是它的绝对定位覆盖层。
+  '.status-pet-tama-stage{position:relative;display:flex;align-items:flex-end;justify-content:center;height:44px;overflow:hidden;}',
+  // 地面：2px 的点线，像真机屏幕里那条基线。 canvas 抬 3px 站在它上面。
+  '.status-pet-tama-stage::after{content:"";position:absolute;left:8%;right:8%;bottom:2px;height:2px;background-image:linear-gradient(to right,rgba(60,74,28,.5) 0 2px,transparent 2px 4px);background-size:4px 100%;background-repeat:repeat-x;}',
+  // 宠物站在地面上：全身脸的底边本来就有 16px 的余量（1:4 之后是 4px），地面又在
+  // bottom:2px，所以往上提 3px 正好让脚踩在线上 —— 提掉的是**空的余量**，不是像素；
+  // 舞台已经 `overflow:hidden`，多出来的那 1px 也不会露到字幕行上。
+  '.status-pet-tama-petwrap{display:flex;align-items:flex-end;justify-content:center;}',
+  '.status-pet-tama-petwrap>canvas{position:relative;margin-bottom:-3px;}',
+  // 信息页开着时那条地面线也收起来：宠物已经藏了，一线虚线横在字后面只是噪点。
+  '.status-pet-tama-stage.info::after{display:none;}',
+  // 信息页翻开时把宠物藏起来（仍然占位，舞台高度不变）。
+  '.status-pet-tama-petwrap.hidden{visibility:hidden;}',
+  // 信息页：**盖住宠物那一片**（B 是"翻页"，不是并排显示），而它自己**没有底色** ——
+  // 宠物已经被藏起来，字就直接落在液晶本身的那层渐变和扫描线上。 早先这里铺了一层
+  // 自己的渐变，于是屏幕中间出现一块更亮的矩形：渐变是按各自盒子算的，覆盖层总要从
+  // 自己的顶边重新开始。
+  '.status-pet-tama-info{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 1px;}',
+  '.status-pet-tama-truth{font-size:10px;line-height:12px;font-weight:600;color:#2f3a18;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}',
+  '.status-pet-tama-playing{font-size:9px;line-height:11px;color:#3c4a1c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+  // 食物：2px 一格的点阵（box-shadow 画出来的糖），从屏顶掉到宠物面前再淡出。
+  // 2.2s 与 popup.ts 的 `FEED_MS` 配对 —— 动画活到动作收尾那一刻。
+  '.status-pet-tama-food{position:absolute;z-index:2;left:7px;bottom:7px;width:3px;height:3px;border-radius:1px;background:#e2738f;box-shadow:3px 0 #e2738f,6px 0 #e2738f,0 3px #e2738f,3px 3px #fbe9ee,6px 3px #e2738f,0 6px #e2738f,3px 6px #e2738f,6px 6px #e2738f,3px 9px #a8613c,3px 12px #a8613c;animation:statusPetFeed 2.2s linear both;}',
+  '@keyframes statusPetFeed{0%{transform:translateY(-22px);opacity:0}10%{opacity:1}45%{transform:translateY(0)}78%{transform:translateY(0);opacity:1}100%{transform:translateY(0);opacity:0}}',
+  // 爱心：摸她时从宠物身上浮起三颗。 900ms 与 REACTIONS.petted 的时长配对。
+  '.status-pet-tama-hearts{position:absolute;inset:0;z-index:2;pointer-events:none;}',
+  '.status-pet-tama-hearts i{position:absolute;bottom:10px;width:3px;height:3px;background:#c8436f;box-shadow:-3px 3px #c8436f,0 3px #c8436f,3px 3px #c8436f,-3px 6px #c8436f,0 6px #c8436f,3px 6px #c8436f,0 9px #c8436f;animation:statusPetHeart 900ms ease-out both;}',
+  '.status-pet-tama-hearts i:nth-child(1){left:calc(50% - 22px);}',
+  '.status-pet-tama-hearts i:nth-child(2){left:50%;animation-delay:120ms;}',
+  '.status-pet-tama-hearts i:nth-child(3){left:calc(50% + 18px);animation-delay:240ms;}',
+  '@keyframes statusPetHeart{0%{transform:translateY(2px) scale(.7);opacity:0}30%{opacity:1}100%{transform:translateY(-24px) scale(1);opacity:0}}',
+  // 三颗键：A 抚摸 / B 状态 / C 喂食。 它们撑满液晶的宽度（`align-self:stretch` 跟着
+  // 屏宽走），所以按键永远和屏一样宽，不用第二组数字。
+  '.status-pet-tama-keys{display:flex;gap:5px;align-self:stretch;}',
+  '.status-pet-tama-key{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;cursor:pointer;line-height:1;}',
+  '.status-pet-tama-key:hover{background:var(--dsw-alias-interactive-bg-hover);}',
+  '.status-pet-tama-key:active{background:var(--dsw-alias-interactive-bg-hover);}',
+  '.status-pet-tama-key:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px;}',
+  '.status-pet-tama-key.active{border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);}',
+  '.status-pet-tama-key-letter{font-size:9px;line-height:11px;letter-spacing:.4px;color:var(--dsw-alias-label-tertiary);}',
+  '.status-pet-tama-key-label{font-size:10px;line-height:13px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+  // 弹窗字幕：和 dock 一样是固定宽度 —— 台词在弹窗里也每 7~9 秒换一次，宽度跟着
+  // 内容走的话，锚在宠物上的面板会跟着一胀一缩。 悬浮层不跟 dock 的窄/中/宽走，它
+  // 就是**液晶屏的宽度**（屏只比它多一圈内边距）：它是屏上最宽的东西，于是面板的
+  // 宽度仍然由 `POPUP_LINE_W` 一个数决定，和以前一模一样。 短句居中
+  // （`margin:0 auto`），长句解掉钳制后从左滚（`line-height` 与 dock 的 16px 一致）。
+  // 墨色是液晶的墨，不是宿主的次要文字色：这块绿底上后者几乎没有对比度。
+  '.status-pet-popup-title{--status-pet-line-w:' + POPUP_LINE_W + ';box-sizing:border-box;width:var(--status-pet-line-w);overflow:hidden;font-size:12px;line-height:16px;white-space:nowrap;color:#2f3a18;}',
   '.status-pet-popup-title .status-pet-line-run{margin:0 auto;}',
   // 「等你批准」的呼吸：动画只碰 `opacity`，一行合成就够 —— 它挂在 `::after` 上，
   // 所以主线程每帧什么都不用做。 以前直接动 `background`，而背景色**不在合成器**
@@ -74,7 +130,7 @@ export const THEME = [
   '.status-pet-pill{position:relative;isolation:isolate;}',
   '.status-pet-pill.attention::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 24%, transparent);animation:statusPetPulse 1.6s ease-in-out infinite;}',
   '.status-pet-pill.error{background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent);}',
-  '@media (prefers-reduced-motion: reduce){.status-pet-pill.attention::before{animation:none;opacity:1;}.status-pet-line-run.scrolling{animation:none;max-width:100%;overflow:hidden;}}',
+  '@media (prefers-reduced-motion: reduce){.status-pet-pill.attention::before{animation:none;opacity:1;}.status-pet-line-run.scrolling{animation:none;max-width:100%;overflow:hidden;}.status-pet-tama-food,.status-pet-tama-hearts i{animation:none;}}',
   '.status-pet-section{flex-direction:column;width:100%;display:flex;}',
   '.status-pet-preview-button{border:none;background:transparent;cursor:pointer;line-height:0;border-radius:var(--dsw-radius-md);padding:8px;font-family:inherit;}',
   '.status-pet-preview-button:hover{background:var(--dsw-alias-interactive-bg-hover);}',

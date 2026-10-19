@@ -255,6 +255,9 @@ export function DockPet(props: DockSeatProps | null) {
           state,
           status,
           line,
+          // 此刻在演的动作 id：dock 为了挑台词音区已经知道它，弹窗的状态页就用它说
+          // "在演什么" —— 不新开一条读动作的路径，屏上和 dock 说的永远是同一个动作。
+          actionId,
           t,
           // Petting in the popup pets the DOCK too, so the animation, the
           // caption and the dock label all say the same thing at the same time.

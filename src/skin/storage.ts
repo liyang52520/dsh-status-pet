@@ -2,7 +2,8 @@
 //
 //   { "v": 1,                       this schema
 //     "skin": "whale-chan",         which built-in is active
-//     "assignments": { … } }        per-skin assignment diff (skin/overrides.ts)
+//     "assignments": { … },         per-skin assignment diff (skin/overrides.ts)
+//     "care": { … } }               the popup pet's own tummy/mood (view/dock/care.ts)
 //
 // That is ALL of it.  The artwork is authored data and is never stored: it ships
 // as its own lazily-loaded chunk.  What a user owns is WHICH of a skin's own
@@ -36,6 +37,10 @@ export interface Stored {
   /** How wide the (fixed) dock line box is: 'narrow' | 'medium' | 'wide'.
    *  Absent means the default (see skin/display.ts). */
   dockLineWidth?: string;
+  /** 弹窗里那只宠物的照顾数据（拓麻歌子机制）：等级 + 记下等级的那一刻。
+   *  `{ full, fullAt, joy, joyAt }`，缺项 = 从没照顾过。 语义与清洗都在
+   *  view/dock/care.ts —— 那边不 import 这边，靠结构对齐（skin 层不依赖 view 层）。 */
+  care?: { full?: number; fullAt?: number; joy?: number; joyAt?: number };
 }
 
 // ── reading ──

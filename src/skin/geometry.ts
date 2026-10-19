@@ -49,6 +49,12 @@ export const BODY_SCALE = FACES.body.size / FACES.avatar.size; // 4
  *  destination pixel to one source pixel. */
 export const LIVE_ZOOM = 1 / 2;
 
+/** 弹窗里那块「液晶」的缩放。 拓麻歌子的屏幕本来就小，缩小之后液晶才有地方放仪表、
+ *  信息页和字幕 —— 所以那里的宠物是 **32 CSS px 的画**（128 的全身脸按 1:4 缩，
+ *  仍然是整数比，`pixelated` 依旧一格一像素）。 没有全身脸的皮肤退回头像脸 1:1，
+ *  画出来同样 32 px，不会因为换皮就缩成一个小点。 */
+export const LCD_ZOOM = 1 / 4;
+
 export function isFaceName(value: unknown): value is FaceName {
   return value === 'avatar' || value === 'body';
 }

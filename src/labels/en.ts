@@ -25,6 +25,22 @@ export const en = {
   'settings.skins': 'Skin',
   'settings.skin.whale-chan': 'Whale-chan',
 
+  // ── the little machine in the popup: three keys, two meters, one info page
+  //    (view/dock/popup.ts).  `tama.key.status` is NOT `settings.view.states`:
+  //    one flips a page on the pet's screen, the other is the Workshop's axis.
+  //    Separate keys, so editing one cannot silently retitle the other. ──
+  'tama.key.pet': 'Pet',
+  'tama.key.status': 'Status',
+  'tama.key.feed': 'Feed',
+  'tama.meter.full': 'Fed',
+  'tama.meter.joy': 'Mood',
+  /** The meters' hover text — only meaningful below the low threshold. */
+  'tama.hungry': 'She is hungry — press C to feed her',
+  'tama.lonely': 'She is lonely — press A to pet her',
+  /** The info page's second line: the action she is playing (its catalog name). */
+  'tama.playing': 'Playing: {name}',
+  'tama.playingNone': 'Nothing playing right now',
+
   // ── the dock line: whether she speaks beside the pet, on which side, how wide ──
   'settings.dockText': 'Dock line',
   'settings.dockText.off': 'Off',

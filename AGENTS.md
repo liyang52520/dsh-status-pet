@@ -10,8 +10,10 @@ the click popup shows the very same line.  V2 gave her **22 states** and **seque
 engine** — a recency window so she stops repeating herself, bursts and murmurs so the
 rhythm is not a metronome, **event reactions** to what YOU just did, **topic continuity**
 (same file / new file / the Nth one), and a mood that shifts with a losing or winning
-streak.  ~3,200 lines per locale.  Click it and the **big picture pops up**:
-an anchored, animated, pettable panel.  The Settings tab swaps **skins**, shows her
+streak.  ~3,200 lines per locale.  Click it and a **Tamagotchi pops up**: an anchored
+panel whose screen holds two care meters, the pet's whole body and the same line the dock
+is saying, plus three keys — **A 抚摸 / B 状态 / C 喂食** — that actually do something.
+The Settings tab swaps **skins**, shows her
 whole **action library** one animation at a time, and lets you change **which of a
 skin's own actions each state plays**.
 
@@ -20,7 +22,7 @@ skin's own actions each state plays**.
 | Layer | Where | What lives here | Rendering |
 |---|---|---|---|
 | Resident | dock, far left | the pet itself, plus her **speech line** when enabled | the 32 px **avatar** face, backing 40×40, at `LIVE_ZOOM` → **16 CSS px of art**; the line is plain 12 px text in a **fixed-width box** (long lines scroll inside it, so the dock never moves) |
-| Peek | the click popup | the big animated **full body** + every interaction | the 128 px **body** face, backing 160×160, at `LIVE_ZOOM` → **64 CSS px of art** |
+| Peek | the click popup — her little machine | the LCD: two care meters, the **full body** on a ground line, the info page, and three keys | the 128 px **body** face, backing 160×160, at `LCD_ZOOM` → **32 CSS px of art** (a skin without a body shows the avatar at 1:1, same 32 px) |
 | Workshop | Settings → Status Pet | skin cards, the dock-line setting, ONE axis **状态** / **动作** | 状态 header at `LIVE_ZOOM`; 动作 board at 1:1; every library row a PLAYING thumbnail at 1:1 |
 
 ---
@@ -63,13 +65,14 @@ src/
     lines/zh.ts        every line entry, zh — 3,192 (GENERATED header, but it IS the source)
     lines/en.ts        every line entry, en — 3,192
   skin/                                artwork model + wardrobe
-    geometry.ts        FACES (avatar 32 / body 128) + headroom + LIVE_ZOOM
+    geometry.ts        FACES (avatar 32 / body 128) + headroom + LIVE_ZOOM / LCD_ZOOM
     pixels.ts          two-char pixel codec (NIBBLE, parse, serialize, blanks)
     model.ts           Drawing / Frame / Action / Artwork + limits
     face.ts            faceFor (body 4× fallback) / hasBody / offsetScale
     library.ts         action library reads + assignment mutations
     overrides.ts       user diff + sanitizer (applyDiff)
-    storage.ts         schema 1 + read/write (memoized by raw text); `dockText`
+    storage.ts         schema 1 + read/write (memoized by raw text); `dockText`,
+                       `dockLineWidth`, `care`
     display.ts         dockText() / dockLineWidth() — the line's placement AND its box width
     tones.ts           action → tone side table (GENERATED), 106 entries
     registry.ts        built-in registry (the chunk installs here)
@@ -100,7 +103,9 @@ src/
     reduce-motion.ts   useReducedMotion
     reaction.ts        useReaction
     seat.ts            usePetStatus
-    dock/              pill.ts (the dock button + her line), popup.ts (click popup)
+    dock/              pill.ts (the dock button + her line), popup.ts (the little
+                       machine: LCD, three keys, info page), care.ts (its pure
+                       guts: meters, sanitizer, which action counts as "eating")
     settings/          page.ts, skin-cards.ts, dock-text.ts (关闭/左/右 + 窄/中/宽),
                        action-panel.ts, action-picker.ts,
                        action-thumb.ts, assignment-list.ts, board.ts, filmstrip.ts,
@@ -115,6 +120,8 @@ test/                                    the gate (node --test, no browser, no d
   skin.test.ts       pixel codec, 4× face fallback, diff sanitizer, library, storage
   player.test.ts     the pure tick reducer and the rotation policy
   scroll.test.ts     planScroll + the spec-equals-CSS pin
+  care.test.ts       the popup pet's meters: decay, the sanitizer, the eating ids
+                     pinned against the frozen catalog
 ```
 
 `bench/` and `docs/` were **deleted deliberately** — they had no runtime effect (only
@@ -220,6 +227,65 @@ Up to 255 colours + `transparent` at slot 0.  Two-character per pixel: `..` = tr
 **状态.**  Left column: 24 one-line rows — 22 states then the 2 reactions (name + read-out).  Right column: `StateAssignments` — a compact header (80 px live picture at the body face) that plays the chosen state, or the hovered row's action while a row is hovered (`headerSource`), then the library as a checkbox per action, with search + 全选 + 清空.  Display order is two groups (ticked first, then the rest), each in library order; stored order is pure library order so the rotation never shifts.  **One knob, `--status-pet-scroll-h`, on `.status-pet-columns`** (44 vh / 360 px; 38 vh / 300 px once the two columns stack): the right column's library reads it as its `max-height`, the left column's frame reads it as its **floor** (`min-height`) — 24 rows are far taller than the page wants to be, and two separately-written caps drift apart.  The left column's FRAME is a separate element, `align-self:stretch`, so the vertical divider runs the whole column: it is a frame, not the scroller.  The frame's scroller (`.status-pet-state-scroll`) is **absolutely positioned to the frame's edges** (`inset:0 14px 0 0`): that keeps the 24 rows out of the frame's intrinsic height (the row height comes from the right column, so the page never grows) and makes the scroller **fill the column** — its bottom edge IS the library's bottom edge, so no blank band is left under it.  It is deliberately taller than the library: the library has the avatar header above it, the state list has nothing.  Once the two columns stack, the frame is content-sized again and the scroller returns to normal flow with the knob as its `max-height`.
 
 **动作.**  A picker that searches and selects, a 1:1 pixel board beside the action's live preview (at `LIVE_ZOOM`), and a filmstrip.  Nothing writes — the artwork is authored.
+
+---
+
+## The pet's little machine (the popup)
+
+Click the dock pill and you get her device — in **function**, not in silhouette: a green
+LCD, three keys, and pages you can flip.
+
+```
+LCD:  [饱食 ▓▓▓░░] [心情 ▓▓▓▓░]        ← the two meters, always on top
+      ┌ 宠物页 ───────────────┐
+      │   鲸鱼娘 站在地面上      │        ← body face at LCD_ZOOM = 32 CSS px of art
+      ├ 信息页（B）───────────┤
+      │ 正在改文件…            │        ← props.status — the TRUTH
+      │ 在演：写代码           │        ← the action the dock says is playing
+      └──────────────────────┘
+      那句台词（固定宽度，长句在框里滚）
+[ A 抚摸 ]   [ B 状态 ]   [ C 喂食 ]
+```
+
+**A 抚摸** is the old whole-panel petting: the `petted` reaction, hearts on the LCD, the mood
+meter up, and `onPet()` back to the dock so the caption and the dock label stay the same
+string.  (The panel is still one big pet button; the keys `stopPropagation`, or B would pet
+her on its way to the info page.)
+
+**B 状态** flips the screen to the info page: the **truth** (`props.status`) plus the action
+she is playing right now (`props.actionId`, handed down by the dock — it already knew it for
+the tone — resolved to its catalog `name`).  Two different things share that screen and the
+page keeps them apart: the meters are about HER, the status is about the AGENT.  The pet is
+hidden with `visibility` — NOT unmounted, which would rebind the surface and restart the
+animation — and the ground line goes with it.
+
+**C 喂食** plays a real eating action out of her own library (`chi-*`, chosen by
+`pickEatAction`; `null` when a skin has none, in which case only the meter moves), drops a
+pixel candy on the screen and raises the tummy.  It is the one moment the LCD stops mirroring
+the dock — 2.2 s (`FEED_MS`, paired with the candy's keyframe) and the take goes straight
+back.
+
+**The two meters are the pet's own condition** (`view/dock/care.ts` — pure except for the two
+writes).  Each is stored as **a level plus the instant it was recorded**
+(`care.full/fullAt/joy/joyAt`), so the current value is a linear decay to 0 over its window
+(6 h / 4 h) and **no timer has to run for it to be right**.  A future timestamp is dropped by
+the sanitizer rather than trusted (it would decay to a negative), feeding is `+34`, petting
+`+22`, and the never-touched default is `CARE.start` with no anchor — no decay, and she is
+not reported hungry before you have ever fed her.  `test/care.test.ts` covers the decay and
+the sanitizer, and pins the eating ids against the frozen catalog.
+
+**Geometry.**  The panel keeps the width it always had: the SCREEN *is* the fixed-width line
+box plus a 5 px bevel, and the keys stretch to the screen (`align-self:stretch`) — so
+`POPUP_LINE_W` is still the single number that decides how wide the anchored panel is.  What
+shrank is the pet: `LCD_ZOOM = 1/4` → **32 CSS px of art** on the body face, and a skin with
+no body shows the avatar at 1:1, i.e. the same 32 px.  Every overlay (info page, candy,
+hearts) is absolutely positioned inside a **fixed-height stage**: the panel is anchored, so a
+page flip must not resize it.  Measured 146 × 133 CSS px, against the old 138 × 126.
+
+**The LCD's colours are hard-coded on purpose** — it is a screen, not host chrome, and in a
+dark theme that green is the recognisable thing.  Its scanline layer (and the ground line)
+are the only decoration; the meters never take a state tint, or "she is hungry" would blur
+into "you are blocked".
 
 ---
 
@@ -365,10 +431,13 @@ FACES = {
   body:   { size:128, canvasH:160, baseY:16, padX:16, maxOffset:16, canvasW:160 },
 }
 LIVE_ZOOM = 1/2
+LCD_ZOOM = 1/4
 BODY_SCALE = 4
 ```
 
-**Integer ratios only.**  The dock and popup render into their full backing store and set the CSS box to half — the sprite is never re-rendered smaller, only the element shrinks, so `pixelated` stays crisp.
+**Integer ratios only.**  The dock and the popup render into their full backing store and
+set the CSS box to half / a quarter — the sprite is never re-rendered smaller, only the
+element shrinks, so `pixelated` stays crisp.
 
 ### The player
 
@@ -408,12 +477,17 @@ BODY_SCALE = 4
   "skin": "whale-chan",
   "assignments": { "whale-chan": { "tool": ["xie-daima"] } },
   "dockText": "right",
-  "dockLineWidth": "medium" }
+  "dockLineWidth": "medium",
+  "care": { "full": 89, "fullAt": 0, "joy": 77, "joyAt": 0 } }
 ```
 
 `dockText` (`off` / `left` / `right`) and `dockLineWidth` (`narrow` / `medium` / `wide`)
 are both optional; an unknown or absent value reads as the default, and an invalid one is
 never written.  The schema version does not move.
+
+`care` is the popup pet's own tummy/mood (level + the instant it was recorded);
+`view/dock/care.ts` owns its meaning and its sanitizer, and it can never move the status —
+the truth about the agent is the status line, the meters are about her.
 
 The artwork is never stored — only ids.  Writes go through synchronously; the in-memory document is memoized by the raw storage text, and every cache downstream is keyed by object identity.  A foreign payload (an older install's document) is deliberately not interpreted — it reads as an empty store, and the next write replaces it.
 
@@ -425,9 +499,12 @@ The artwork is never stored — only ids.  Writes go through synchronously; the 
 |---|---|
 | Click the dock pill | opens/closes the popup — no `petted` |
 | Click anywhere in the popup | `petted` — in the popup AND in the dock, so the line and the caption stay identical |
+| Key **A** 抚摸 | the same `petted`, plus the mood meter (`notePetted`) |
+| Key **B** 状态 | flips the LCD between the pet page and the info page — pets nothing |
+| Key **C** 喂食 | an eating action from her own library + the tummy meter (`noteFed`); pets nothing |
 | mouseenter / focus while asleep | `woken` |
 
-The dock is a read-out; the popup is the toy.  Without the popup primitives (`POPUP_OK` = false), the pill keeps `petted`.
+The dock is a read-out; the popup is the toy.  Without the popup primitives (`POPUP_OK` = false), the pill keeps `petted` and the whole machine is gone with it.
 
 ---
 
@@ -459,6 +536,11 @@ you get whenever something is actually happening; a long tool that just sits the
 to 21–28.5 s.  Measured on the real tables, 60 virtual minutes with one long tool running
 (no state change): **6.9 → 2.9 lines/min**.  The lean-back is the ONLY thing that thins the
 talk out — every beat that lands still says a line; there is no silent beat.
+
+The popup pet's own care knobs are deliberately NOT here: they are `CARE` in
+`view/dock/care.ts` (decay windows, what a feed or a pet is worth, the low-water mark),
+because they are the toy's clock, not the agent's rhythm — tuning one must never change how
+she talks about your work.
 
 ---
 
@@ -502,7 +584,7 @@ talk out — every beat that lands still says a line; there is no silent beat.
 
 ## Testing
 
-`pnpm test` runs the whole gate — nine files, 102 tests, all green in ~0.4 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
+`pnpm test` runs the whole gate — ten files, 110 tests, all green in ~0.4 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
 
 ```bash
 pnpm typecheck   # tsc --noEmit (src AND test)
@@ -531,7 +613,10 @@ What it covers, in the order the old suite used to cost the most:
   sanitizer, the library rules, storage identity and the refused-write path;
 - **the player and the line box** (`player.test.ts`, `scroll.test.ts`): the pure tick
   reducer, the rotation policy, and `planScroll`'s endpoint pinned to exactly what the CSS
-  expression computes.
+  expression computes;
+- **the popup pet's care** (`care.test.ts`): the linear decay (never negative, never NaN, a
+  future anchor rejected), the sanitizer over every shape of garbage, `bump`'s clamps, and
+  the eating ids pinned against the frozen catalog.
 
 It is a gate on the *pure* layers.  A browser-only behaviour — the shared rAF, the
 visibility gate, the surface lifecycle — is argued in the code and has to be exercised by
@@ -549,7 +634,13 @@ pnpm build       # then refresh the DSH web GUI
 ### Manual checklist
 
 1. Whale-chan at the far left, bobbing and blinking.  Hover → instant tooltip; focus → ring.
-2. Click → popup above the pet (64 CSS px of body), same animation and frame.  Click panel → hearts.  Escape / outside click closes.
+2. Click → **the machine** above the pet, ~146 × 133 CSS px: a green LCD with the two care
+   meters, the 32 CSS px body standing on its ground line, the SAME frame the dock is
+   playing, the same line as the caption, and three keys.  A (or clicking the panel) → hearts
+   + a `petted` line in both places; B → the info page (the real status + 在演：<动作名>), the
+   pet hidden and the key lit; C → an eating action, a candy dropping and 饱食 jumping —
+   reload and the meter is still where it was (the record is persisted), while 心情 slides
+   down over hours, never within one sitting.  Escape / outside click closes.
 3. Send message: `think` → `reasoning` → `preparing` → a tool state (`shell` on a command,
    `read` on a file, `search` on grep, `write` on an edit) → `stream` → `done` → `sleep`.
    A stuck step past 45 s flips to `slow` on its own.
