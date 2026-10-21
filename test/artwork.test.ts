@@ -82,15 +82,15 @@ function actionExtent(action: Action) {
 }
 
 test('the Resident window trims prop edges, and never becomes a butcher', () => {
-  // 状态栏只画画布中间那 3/4（RESIDENT_CROP）—— 这一条**不是**"永不裁切"：用户明确
+  // 状态栏只画画布中间那 3/5（RESIDENT_CROP）—— 这一条**不是**"永不裁切"：用户明确
   // 要的是"有损但看得清"。 它钉住的是损失的**量级**。 冻结素材实测：
-  //   角色本人（含手持物）在 ±46 以内；18 个动作的道具/特效一直铺到 ±64；
-  //   3/4 = ±60 因此切到 25/106 个动作，最狠 4 px（状态栏上不到 0.7 CSS px）。
-  // 哪天重新烘焙素材、把环绕特效铺得更开，这一条会先失败 —— 那时要么放宽
-  // RESIDENT_CROP，要么承认道具会被切掉一大块，别让它悄悄发生。
+  //   角色本人（含手持物）在 ±48 以内，窗口正好 ±48 —— 她一刀不切；
+  //   51/106 个动作的道具/特效被切，最狠 16 px（窗口的 1/6，约 3.3 CSS px）。
+  // 哪天重新烘焙素材、把角色或道具铺得更开，这一条会先失败 —— 那时要么放宽
+  // RESIDENT_CROP，要么承认会被切掉一大块，别让它悄悄发生。
   const spec = FACES[BODY_FACE];
   const center = spec.canvasW / 2;
-  const half = (spec.canvasW * RESIDENT_CROP) / 2; // 3/4 → ±60
+  const half = (spec.canvasW * RESIDENT_CROP) / 2; // 3/5 → ±48
   let clipped = 0;
   let worst = 0;
   let widest = 0;
@@ -109,8 +109,8 @@ test('the Resident window trims prop edges, and never becomes a butcher', () => 
   // 素材自己的边界：一个动作最多铺满整个画布（validate.ts 允许 dx/dy 用满 padX）。
   assert.ok(widest <= center, `content reached ${widest}px from the centre, past the canvas edge`);
   assert.ok(widest > half, 'nothing reaches the window edge — the trim would be pointless');
-  assert.ok(worst <= 5, `the window now cuts ${worst}px into an action (allowed: 5)`);
-  assert.ok(clipped <= 35, `${clipped} actions lose pixels (allowed: 35)`);
+  assert.ok(worst <= 16, `the window now cuts ${worst}px into an action (allowed: 16)`);
+  assert.ok(clipped <= 56, `${clipped} actions lose pixels (allowed: 56)`);
   assert.ok(clipped > 0, 'if nothing is clipped any more, tighten RESIDENT_CROP and update this gate');
 });
 

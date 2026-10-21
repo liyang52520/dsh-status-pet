@@ -29,7 +29,7 @@ skin's own actions each state plays**.
 
 | Layer | Where | What lives here | Rendering |
 |---|---|---|---|
-| Resident | dock, far left | the pet itself — animation only, no line | the 128 px **body** face, backing 160×160, at `RESIDENT_ZOOM = 1/8` → **20 CSS px of box**, exactly the box the old avatar crop filled (`40 × LIVE_ZOOM`), so the status bar never changes size.  Inside that box it shows only the middle `RESIDENT_CROP = 3/4` of the canvas (a 26.67 px canvas clipped by a 20 px window, `overflow:hidden`) — **14.5 rather than 11.6 CSS px of character**.  `smooth`, not `pixelated`: 1:6 is a resample (surface.ts's `canvasAttrs`) |
+| Resident | dock, far left | the pet itself — animation only, no line | the 128 px **body** face, backing 160×160, at `RESIDENT_ZOOM = 1/8` → **20 CSS px of box**, exactly the box the old avatar crop filled (`40 × LIVE_ZOOM`), so the status bar never changes size.  Inside that box it shows only the middle `RESIDENT_CROP = 3/5` of the canvas (a 33.33 px canvas clipped by a 20 px window, `overflow:hidden`) — **19.4 rather than 11.6 CSS px of character**.  `smooth`, not `pixelated`: 1:4.8 is a resample (surface.ts's `canvasAttrs`) |
 | Peek | the click popup — her little machine | the LCD: two care meters, the **full body** on a ground line, **the speech line** (the only place it is displayed), the info page, and three keys | the 128 px **body** face, backing 160×160, at `LCD_ZOOM` → **32 CSS px of art** (a skin without a body shows the avatar at 1:1, same 32 px) |
 | Workshop | Settings → Status Pet | skin cards, ONE axis **状态** / **动作** (the two display settings are gone — see below) | 状态 header at `LIVE_ZOOM`; 动作 board at 1:1; every library row a PLAYING thumbnail at 1:1 |
 
@@ -79,7 +79,7 @@ src/
     geometry.ts        FACES (avatar 32 / body 128) + headroom + the zooms
                        (LIVE_ZOOM 1/2 for the Workshop, LCD_ZOOM 1/4 for the popup,
                        RESIDENT_ZOOM 1/8 for the status bar's full body) and
-                       RESIDENT_CROP 3/4 — the window the status bar looks through
+                       RESIDENT_CROP 3/5 — the window the status bar looks through
     pixels.ts          two-char pixel codec (NIBBLE, parse, serialize, blanks)
     model.ts           Drawing / Frame / Action / Artwork + limits
     face.ts            faceFor (body 4× fallback) / hasBody / offsetScale
@@ -500,35 +500,34 @@ FACES = {
 }
 LIVE_ZOOM     = 1/2   // the Workshop's avatar previews
 LCD_ZOOM      = 1/4   // the popup's LCD
-RESIDENT_ZOOM = 1/8   // the status bar's box (20 CSS px), canvas 1/6 after the crop
-RESIDENT_CROP = 3/4   // …and the status bar only looks through its middle 3/4
+RESIDENT_ZOOM = 1/8   // the status bar's box (20 CSS px), canvas 1/4.8 after the crop
+RESIDENT_CROP = 3/5   // …and the status bar only looks through its middle 3/5
 BODY_SCALE = 4
 ```
 
 **Integer ratios only.**  Every layer renders into its full backing store and sets the CSS
 box to a whole fraction of it — the sprite is never re-rendered smaller, only the element
 shrinks, so `pixelated` stays crisp.  The one exception is the Resident layer's 1:8
-(the canvas ends up at 1:6, because of the crop below), which is a **resample** rather than
-a pixel-perfect scale: at that ratio nearest neighbour keeps 1 of every 36 pixels and the pet
+(the canvas ends up at 1:4.8, because of the crop below), which is a **resample** rather than
+a pixel-perfect scale: at that ratio nearest neighbour keeps 1 of every 23 pixels and the pet
 falls apart, so that canvas is drawn with `imageRendering: auto` (`canvasAttrs(..., smooth)`,
 asked for by `pill.ts` only).  The box is still exactly `160 × 1/8 = 20` CSS px — the same box
 the old `40 × 1/2` avatar crop filled — and `test/skin.test.ts` pins that equality, because the
 status bar must not change size because she changed faces.
 
-**The status bar looks through a 3/4 window, on purpose.**  A 160 px canvas is a 128 px face
+**The status bar looks through a 3/5 window, on purpose.**  A 160 px canvas is a 128 px face
 plus 16 px of offset headroom on each side, and **no frame in the frozen catalog uses `dx`/`dy`
-at all** (0 of 424) — so in a 20 px thumbnail that ring is pure dead space.  `RESIDENT_CROP = 3/4`
-therefore clips it away: the canvas element is scaled to 26.67 CSS px and centred inside the
+at all** (0 of 424) — so in a 20 px thumbnail that ring is pure dead space.  `RESIDENT_CROP = 3/5`
+therefore clips past it: the canvas element is scaled to 33.33 CSS px and centred inside the
 20 px box, which `overflow:hidden` masks (`.status-pet-resident`; a mask, not a second
-resample).  Character height goes **11.6 → 15.5 CSS px**.
+resample).  Character height goes **11.6 → 19.4 CSS px** (1.67×).
 
-Why exactly 3/4 and not tighter — measured over all 106 actions (`test/artwork.test.ts` gates
-it): the character herself (plus anything she holds) stays inside ±46 px of the centre, but 18
-actions carry props or orbiting effects out to the full ±64; 3/4 = ±60 clips **25 of 106
-actions by at most 4 px** — under 0.7 CSS px, invisible — while 112/104 would cut 8/12 px and
-leave a prop with a flat edge.  So the trim takes prop fringe, not props.  THAT is the trade the
-user asked for ("有损但看得清"): it is the one place in this plugin where a big downscale is
-deliberately lossy, and the gate fails if a re-bake ever makes it lossier than a trim.
+Measured over all 106 actions (`test/artwork.test.ts` gates it): the character herself (plus
+anything she holds) stays inside ±48 px of the centre — exactly the window — while **51 of 106
+actions lose up to 16 px of a held or orbiting prop** (about 3.3 CSS px on screen).  Going
+tighter than ±46 would start cutting her, so 3/5 is the line.  THAT is the trade the user asked
+for ("有损但看得清"): it is the one place in this plugin where a big downscale is deliberately
+lossy, and the gate fails if a re-bake ever makes it lossier than this.
 
 ### The player
 
@@ -755,8 +754,8 @@ pnpm build       # then refresh the DSH web GUI
    (`RESIDENT_ZOOM`), still a 20 CSS px box, so the dock row's height must not change; the
    pill is narrower than it used to be (the line box is gone), and the dock's neighbours
    simply sit closer to her.  Inside that box she fills the frame: the visible window is the
-   middle 3/4 of the canvas (`RESIDENT_CROP`), so she is ~1.33× the size she was at the same
-   box — no clipped limb, no flat-edged prop, no visible seam where the window cuts.
+   middle 3/5 of the canvas (`RESIDENT_CROP`), so she is ~1.67× the size she was at the same
+   box — her body is never clipped (a prop's outer edge may be, by up to 3.3 CSS px).
 8. Open the popup: the caption is a real line — it names the file on a `read`, the command
    on a `shell`, the pattern on a `search`, the seconds on a `slow` — and it changes every
    7–9.5 s, never repeating the previous one.  Long lines scroll inside the fixed box and the

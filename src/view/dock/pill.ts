@@ -86,10 +86,9 @@ export function DockPet(props: DockSeatProps | null) {
   const residentBody = skin.face === BODY_FACE;
   const boxZoom = residentBody ? RESIDENT_ZOOM : LIVE_ZOOM;
   const boxPx = FACES[skin.face].canvasW * boxZoom;
-  // 盒子 20px 里只放**中间 3/4** 那扇窗（RESIDENT_CROP）：画布元素因此比盒子大
-  // （26.67px），由盒子 `overflow:hidden` 裁掉多出来的部分。 指令里说得明白：在状态
-  // 栏上"有损但看得清"是划算的 —— 裁掉的那一圈本来就是位移余量（冻结素材里 106 个
-  // 动作没有一个用过 dx/dy），代价只是 25 个动作的道具毛边被切掉 ≤4 px。
+  // 盒子 20px 里只放**中间 3/5** 那扇窗（RESIDENT_CROP）：画布元素因此比盒子大
+  // （33.33px），由盒子 `overflow:hidden` 裁掉多出来的部分。 代价是 51 个动作的道具/特效被切 ≤16 px，
+  // 但她本人（±48 以内）一刀不切。
   const residentZoom = residentCanvasZoom(boxZoom);
 
   // ── Interactions ──
@@ -221,7 +220,7 @@ export function DockPet(props: DockSeatProps | null) {
     onAction: setActionId,
   });
   // 20×20 的窗：盒子自己的尺寸是**显式**的（画布被绝对定位、不占流），露出来的是它
-  // 正中那 3/4；`.status-pet-resident>canvas` 负责把画布居中。
+  // 正中那 3/5；`.status-pet-resident>canvas` 负责把画布居中。
   const windowBox = h('span', {
     className: 'status-pet-resident',
     style: { width: boxPx + 'px', height: boxPx + 'px' },

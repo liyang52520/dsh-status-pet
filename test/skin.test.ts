@@ -215,7 +215,7 @@ test('geometry: the Resident layer shows the whole body in the box the avatar cr
 });
 
 test('geometry: the Resident window is the middle RESIDENT_CROP of the canvas, in a box that never moves', () => {
-  assert.equal(RESIDENT_CROP, 3 / 4);
+  assert.equal(RESIDENT_CROP, 3 / 5);
   for (const face of ['avatar', 'body'] as const) {
     const boxZoom = face === 'body' ? RESIDENT_ZOOM : LIVE_ZOOM;
     const spec = FACES[face];
@@ -228,14 +228,14 @@ test('geometry: the Resident window is the middle RESIDENT_CROP of the canvas, i
     // 被裁掉的那一圈，在**素材像素**里有多少：
     const trimmed = (spec.canvasW * (1 - RESIDENT_CROP)) / 2;
     assert.ok(trimmed > spec.padX, `${face}: the trim must eat into the face, or there is no gain`);
-    assert.equal(trimmed, face === 'body' ? 20 : 5);
+    assert.equal(trimmed, face === 'body' ? 32 : 8);
   }
   // 画布上每一个像素在屏幕上占多少：裁了之后是没裁的 1/RESIDENT_CROP 倍 ——
-  // 这就是这次改动的全部收益（角色 11.6 → 15.5 CSS px 高）。
+  // 这就是这次改动的全部收益（角色 11.6 → 19.4 CSS px 高）。
   const perPxPlain = 20 / FACES.body.canvasW;
   const perPxCropped = 20 / (FACES.body.canvasW * RESIDENT_CROP);
   assert.ok(Math.abs(perPxCropped / perPxPlain - 1 / RESIDENT_CROP) < 1e-9);
-  assert.equal((1 / RESIDENT_CROP).toFixed(2), '1.33');
+  assert.equal((1 / RESIDENT_CROP).toFixed(2), '1.67');
 });
 
 // ── overrides ──

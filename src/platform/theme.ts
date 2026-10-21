@@ -20,8 +20,8 @@ export const THEME = [
   '.status-pet-pill:active{background:var(--dsw-alias-interactive-bg-hover);}',
   '.status-pet-pill:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px;}',
   '.status-pet-anchor{display:inline-flex;line-height:0;}',
-  // 状态栏那扇窗：宠物画布比它大（RESIDENT_CROP = 3/4），居中之后多出来的部分被
-  // `overflow:hidden` 裁掉 —— 露出来的正好是中间那 3/4。 纯遮罩，不参与重采样，
+  // 状态栏那扇窗：宠物画布比它大（RESIDENT_CROP = 3/5），居中之后多出来的部分被
+  // `overflow:hidden` 裁掉 —— 露出来的正好是中间那 3/5。 纯遮罩，不参与重采样，
   // 所以裁切边落在半像素上也无所谓。 尺寸由 pill.ts 内联写死（20px），因为这个盒子
   // 没有任何内容能撑开它（画布是绝对定位的）。
   '.status-pet-resident{position:relative;display:block;flex:none;overflow:hidden;}',
