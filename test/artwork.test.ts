@@ -12,9 +12,11 @@ import { BUILTIN_SKINS, DEFAULT_SKIN, installCatalog, artworkOf, isBuiltin } fro
 import { ACTION_TONES } from '../src/skin/tones.ts';
 import { STATE_NAMES } from '../src/behavior/vocabulary.ts';
 import { MAX_FRAMES, MAX_SELECTION, MIN_FRAME_MS, MAX_FRAME_MS } from '../src/skin/model.ts';
+import type { Action } from '../src/skin/model.ts';
 import { resolveSkin, resolveActionSkin, blankSkin } from '../src/skin/resolve.ts';
 import type { ResolvedState } from '../src/skin/resolve.ts';
-import { BODY_FACE, AVATAR_FACE } from '../src/skin/geometry.ts';
+import { BODY_FACE, AVATAR_FACE, BODY_SCALE, FACES, RESIDENT_CROP } from '../src/skin/geometry.ts';
+import { faceFor } from '../src/skin/face.ts';
 
 test('the shipped catalog passes its own invariant check', () => {
   assert.ok(Object.keys(CATALOG).length > 0, 'the catalog is empty');
@@ -22,6 +24,94 @@ test('the shipped catalog passes its own invariant check', () => {
     const problems = validateArtwork(art);
     assert.deepEqual(problems, [], `${name} fails validation: ${problems.join('; ')}`);
   }
+});
+
+/** One action's content extent on the BODY face, in CANVAS px: the union over its
+ *  frames of everything the renderer actually blits — the sprite AND its `prop`
+ *  accent — with each frame's `dx`/`dy` applied.  It walks the renderer's own
+ *  path (`faceFor` → the 4× avatar fallback for a body-less frame; the prop is
+ *  blitted at `(prop.x, prop.y)` and clipped to the sprite bitmap, exactly as
+ *  `platform/raster.ts` does) rather than re-deriving the layout, so the numbers
+ *  below cannot drift from what is drawn.  null when the action draws nothing. */
+function actionExtent(action: Action) {
+  const spec = FACES[BODY_FACE];
+  const size = spec.size;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+
+  /** Fold one pixel grid drawn at (gx, gy) into the frame's local bbox.  `clip`
+   *  mirrors the browser clipping a prop to the sprite's own bitmap. */
+  const scan = (
+    rows: string[],
+    gx: number,
+    gy: number,
+    clip: boolean,
+    local: { x0: number; y0: number; x1: number; y1: number },
+  ) => {
+    for (let y = 0; y < rows.length; y++) {
+      const py = gy + y;
+      if (clip && (py < 0 || py >= size)) continue;
+      const row = rows[y];
+      const width = Math.min(size, row.length >> 1); // rows are square today; the codec is not required to be
+      for (let x = 0; x < width; x++) {
+        if (row[2 * x] === '.' && row[2 * x + 1] === '.') continue;
+        const px = gx + x;
+        if (clip && (px < 0 || px >= size)) continue;
+        if (px < local.x0) local.x0 = px;
+        if (px > local.x1) local.x1 = px;
+        if (py < local.y0) local.y0 = py;
+        if (py > local.y1) local.y1 = py;
+      }
+    }
+  };
+
+  for (const frame of action.frames) {
+    const drawing = faceFor(frame, BODY_FACE);
+    const local = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    scan(drawing.rows, 0, 0, false, local);
+    if (drawing.prop) scan(drawing.prop.rows, drawing.prop.x, drawing.prop.y, true, local);
+    if (local.x1 < 0) continue;
+    const ox = spec.padX + (frame.dx || 0) * BODY_SCALE;
+    const oy = spec.baseY + (frame.dy || 0) * BODY_SCALE;
+    x0 = Math.min(x0, ox + local.x0);
+    x1 = Math.max(x1, ox + local.x1);
+    y0 = Math.min(y0, oy + local.y0);
+    y1 = Math.max(y1, oy + local.y1);
+  }
+  if (x1 < 0) return null;
+  return { x0, y0, x1, y1 };
+}
+
+test('the Resident window trims prop edges, and never becomes a butcher', () => {
+  // 状态栏只画画布中间那 3/4（RESIDENT_CROP）—— 这一条**不是**"永不裁切"：用户明确
+  // 要的是"有损但看得清"。 它钉住的是损失的**量级**。 冻结素材实测：
+  //   角色本人（含手持物）在 ±46 以内；18 个动作的道具/特效一直铺到 ±64；
+  //   3/4 = ±60 因此切到 25/106 个动作，最狠 4 px（状态栏上不到 0.7 CSS px）。
+  // 哪天重新烘焙素材、把环绕特效铺得更开，这一条会先失败 —— 那时要么放宽
+  // RESIDENT_CROP，要么承认道具会被切掉一大块，别让它悄悄发生。
+  const spec = FACES[BODY_FACE];
+  const center = spec.canvasW / 2;
+  const half = (spec.canvasW * RESIDENT_CROP) / 2; // 3/4 → ±60
+  let clipped = 0;
+  let worst = 0;
+  let widest = 0;
+  for (const art of Object.values(CATALOG)) {
+    for (const action of art.actions) {
+      const box = actionExtent(action);
+      if (!box) continue;
+      const need = Math.max(center - box.x0, box.x1 + 1 - center, center - box.y0, box.y1 + 1 - center);
+      widest = Math.max(widest, need);
+      if (need > half) {
+        clipped += 1;
+        worst = Math.max(worst, need - half);
+      }
+    }
+  }
+  // 素材自己的边界：一个动作最多铺满整个画布（validate.ts 允许 dx/dy 用满 padX）。
+  assert.ok(widest <= center, `content reached ${widest}px from the centre, past the canvas edge`);
+  assert.ok(widest > half, 'nothing reaches the window edge — the trim would be pointless');
+  assert.ok(worst <= 5, `the window now cuts ${worst}px into an action (allowed: 5)`);
+  assert.ok(clipped <= 35, `${clipped} actions lose pixels (allowed: 35)`);
+  assert.ok(clipped > 0, 'if nothing is clipped any more, tighten RESIDENT_CROP and update this gate');
 });
 
 test('every built-in name has artwork, and the default is one of them', () => {

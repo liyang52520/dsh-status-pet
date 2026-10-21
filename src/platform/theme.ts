@@ -20,23 +20,20 @@ export const THEME = [
   '.status-pet-pill:active{background:var(--dsw-alias-interactive-bg-hover);}',
   '.status-pet-pill:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px;}',
   '.status-pet-anchor{display:inline-flex;line-height:0;}',
-  // The dock's line: a FIXED-width box inside the pill — never wider or narrower
-  // than `--status-pet-line-w`, whatever she is saying.  The dock row is a
-  // centered flex (the host's `.yhfFVG_dock`), so a box that followed its text
-  // would re-center the whole status bar on every beat; the width is the fix.
-  // `.left` / `.right` only move it to the other side of the avatar — the margin
-  // is what keeps the text off the sprite.
+  // 状态栏那扇窗：宠物画布比它大（RESIDENT_CROP = 3/4），居中之后多出来的部分被
+  // `overflow:hidden` 裁掉 —— 露出来的正好是中间那 3/4。 纯遮罩，不参与重采样，
+  // 所以裁切边落在半像素上也无所谓。 尺寸由 pill.ts 内联写死（20px），因为这个盒子
+  // 没有任何内容能撑开它（画布是绝对定位的）。
+  '.status-pet-resident{position:relative;display:block;flex:none;overflow:hidden;}',
+  '.status-pet-resident>canvas{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);}',
+  // 状态栏**没有台词框了**（`.status-pet-line` / `.left` / `.right` 随设置一起删掉）：
+  // dock 现在只演动画，台词只在弹窗的字幕行里读。
   //
-  // `--status-pet-line-w` is the width knob — a FIXED px value, set inline by the
-  // dock from the user's 窄 / 中 / 宽 setting (skin/display.ts); the value here is
-  // the same as the `medium` preset, so the box is right before the first paint.
-  // What does not fit scrolls: see view/line-scroll.ts.
-  '.status-pet-line{--status-pet-line-w:66px;box-sizing:border-box;display:block;flex:none;width:var(--status-pet-line-w);overflow:hidden;font-size:12px;line-height:16px;white-space:nowrap;}',
-  '.status-pet-line.left{margin-right:6px;}',
-  '.status-pet-line.right{margin-left:6px;}',
-  // 台词本体：先按内容宽度排（`max-content`），装不下就省略号裁掉 —— 这是"不滚"
-  // 时的样子，也是还没量过时的样子。 滚动时解掉裁剪与钳制，交给外面那个固定宽度的
-  // 框去裁（否则位移出去的部分会被自己裁掉，右边反而留白）。
+  // 下面这个 run 是**那条字幕的本体**（`.status-pet-popup-title` 是它的固定宽度框）：
+  // 先按内容宽度排（`max-content`），装不下就省略号裁掉 —— 这是"不滚"时的样子，也是
+  // 还没量过时的样子。 滚动时解掉裁剪与钳制，交给外面那个固定宽度的框去裁（否则位移
+  // 出去的部分会被自己裁掉，右边反而留白）。 框宽是 `--status-pet-line-w`，由
+  // `.status-pet-popup-title` 自己写（POPUP_LINE_W），不再是用户设置。
   '.status-pet-line-run{display:block;width:max-content;max-width:100%;overflow:hidden;text-overflow:ellipsis;}',
   // 一句**只滚一趟**：放完停在末尾（`forwards`），而末尾是贴着右缘的（位移 = 溢出量）
   // ——右边不会剩下一条空白。 循环播放等于把同一句话一遍遍重放
@@ -80,7 +77,14 @@ export const THEME = [
   // bottom:2px，所以往上提 3px 正好让脚踩在线上 —— 提掉的是**空的余量**，不是像素；
   // 舞台已经 `overflow:hidden`，多出来的那 1px 也不会露到字幕行上。
   '.status-pet-tama-petwrap{display:flex;align-items:flex-end;justify-content:center;}',
-  '.status-pet-tama-petwrap>canvas{position:relative;margin-bottom:-3px;}',
+  // 走路那一层：宠物真正的**位置**在它身上 —— `transform` 由 platform/roam.ts 每帧
+  // 独占（画布自己的 width/height 归 surface，互不打架）。 `will-change:transform`
+  // 让它待在合成层里：位移只挪一层已经画好的像素，主线程不用重绘。
+  // 居中仍然是 petwrap 的 `justify-content:center` 做的，位移是对**居中位置**的偏移
+  // —— 驱动会减掉 span/2，所以 0 px 就是正中。
+  '.status-pet-tama-roam{display:flex;align-items:flex-end;justify-content:center;will-change:transform;}',
+  // 选择器写 ` canvas`（不是 `>canvas`）：中间多了走路那一层，画布已经是曾孙了。
+  '.status-pet-tama-petwrap canvas{position:relative;margin-bottom:-3px;}',
   // 信息页开着时那条地面线也收起来：宠物已经藏了，一线虚线横在字后面只是噪点。
   '.status-pet-tama-stage.info::after{display:none;}',
   // 信息页翻开时把宠物藏起来（仍然占位，舞台高度不变）。
@@ -117,9 +121,15 @@ export const THEME = [
   // 内容走的话，锚在宠物上的面板会跟着一胀一缩。 悬浮层不跟 dock 的窄/中/宽走，它
   // 就是**液晶屏的宽度**（屏只比它多一圈内边距）：它是屏上最宽的东西，于是面板的
   // 宽度仍然由 `POPUP_LINE_W` 一个数决定，和以前一模一样。 短句居中
-  // （`margin:0 auto`），长句解掉钳制后从左滚（`line-height` 与 dock 的 16px 一致）。
+  // （`margin:0 auto`），长句解掉钳制后从左滚。
+  //
+  // 字号刻意**跟屏上的仪表标签（`.status-pet-tama-meter-label`）一样是 9px/11px**
+  // ——别按 dock 的 12px/16px 去"对齐"它：那一行是状态栏里的正文，这一行是**设备屏上
+  // 的一行小字**，和"饱食 / 心情"同属屏面信息，比仪表标签大一号就会显得屏上只有它在喊。
+  // 两处字号是配对的两个数，改一个就得看一眼另一个。 代价是它比 dock 的台词矮 5px，
+  // 面板（锚定、高度跟着内容走）因此也矮 5px：146×133 → 146×128。
   // 墨色是液晶的墨，不是宿主的次要文字色：这块绿底上后者几乎没有对比度。
-  '.status-pet-popup-title{--status-pet-line-w:' + POPUP_LINE_W + ';box-sizing:border-box;width:var(--status-pet-line-w);overflow:hidden;font-size:12px;line-height:16px;white-space:nowrap;color:#2f3a18;}',
+  '.status-pet-popup-title{--status-pet-line-w:' + POPUP_LINE_W + ';box-sizing:border-box;width:var(--status-pet-line-w);overflow:hidden;font-size:9px;line-height:11px;white-space:nowrap;color:#2f3a18;}',
   '.status-pet-popup-title .status-pet-line-run{margin:0 auto;}',
   // 「等你批准」的呼吸：动画只碰 `opacity`，一行合成就够 —— 它挂在 `::after` 上，
   // 所以主线程每帧什么都不用做。 以前直接动 `background`，而背景色**不在合成器**
@@ -136,9 +146,7 @@ export const THEME = [
   '.status-pet-preview-button:hover{background:var(--dsw-alias-interactive-bg-hover);}',
   '.status-pet-preview-button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px;}',
   '.status-pet-gallery-title{font-size:14px;line-height:20px;padding:16px 0 8px;}',
-  '.status-pet-docktext{display:flex;flex-direction:column;gap:6px;padding:12px 0 6px;border-bottom:.5px solid var(--dsw-alias-border-l2);}',
-  '.status-pet-docktext-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
-  '.status-pet-docktext-title{font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);flex:none;}',
+
   '.status-pet-axis{display:flex;gap:4px;align-items:center;padding:12px 0 8px;border-bottom:.5px solid var(--dsw-alias-border-l2);}',
   '.status-pet-axis .status-pet-mini-button{font-size:13px;line-height:20px;padding:3px 14px;}',
   '.status-pet-workshop{display:flex;flex-direction:column;gap:2px;min-width:0;}',

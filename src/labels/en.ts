@@ -41,16 +41,6 @@ export const en = {
   'tama.playing': 'Playing: {name}',
   'tama.playingNone': 'Nothing playing right now',
 
-  // ── the dock line: whether she speaks beside the pet, on which side, how wide ──
-  'settings.dockText': 'Dock line',
-  'settings.dockText.off': 'Off',
-  'settings.dockText.left': 'Left',
-  'settings.dockText.right': 'Right',
-  'settings.dockLineWidth': 'Line width',
-  'settings.dockLineWidth.narrow': 'Narrow',
-  'settings.dockLineWidth.medium': 'Medium',
-  'settings.dockLineWidth.wide': 'Wide',
-
   // ── the ONE axis: the two things this page works on ──
   'settings.view': 'Workshop view',
   'settings.view.states': 'States',

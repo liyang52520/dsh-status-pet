@@ -1,9 +1,11 @@
 // The LIVE wardrobe: the skin the dock and popup are showing right now, plus the
 // write path (the one change a user can make to a skin).
 //
-//   activeSkin()    the dock's face (always the avatar crop)
-//   bestSkin()      the popup's face (the body when the skin carries one,
-//                   else the avatar at 4×)
+//   activeSkin()    the LIVE face — the body when the skin carries one, else
+//                   the avatar at 4×.  BOTH live layers (dock and popup) show
+//                   this one; they used to differ (the dock cropped the avatar)
+//                   until the Resident layer switched to the whole character.
+//   bestSkin()      the same value, under the Peek layer's name
 //   skinFor()       a named skin at one face, for cards and previews
 //   actionSkinFor() one action as a whole skin, for the header's live preview
 //                   and every row thumbnail
@@ -69,22 +71,22 @@ function resolveFor(stored: Stored, name: string, face: FaceName): ResolvedSkin 
 
 let activeCache: { stored: Stored; skin: ResolvedSkin } | null = null;
 
-/** The dock's face: always the avatar.  Cached until the store object changes;
- *  subscribers are notified via `onSkinChange` whenever the stored document
- *  actually moves. */
+/** The LIVE face — what both live layers draw: the body when the skin carries
+ *  one, else the avatar at 4× (`usableFace`, skin/face.ts).  Cached until the
+ *  store object changes; subscribers are notified via `onSkinChange` whenever
+ *  the stored document actually moves. */
 export function activeSkin(): ResolvedSkin {
   const stored = readStored();
   if (!activeCache || activeCache.stored !== stored) {
-    activeCache = { stored, skin: resolveFor(stored, storedSkinName(stored), AVATAR_FACE) };
+    activeCache = { stored, skin: resolveFor(stored, storedSkinName(stored), BODY_FACE) };
   }
   return activeCache.skin;
 }
 
-/** The popup's face: the body when the skin carries one, else the avatar at
- *  4×. */
+/** The Peek layer's name for the same skin: the popup and the dock draw the
+ *  very same resolution, which is what lets the popup mirror the dock at all. */
 export function bestSkin(): ResolvedSkin {
-  const stored = readStored();
-  return resolveFor(stored, storedSkinName(stored), BODY_FACE);
+  return activeSkin();
 }
 
 /** A named skin for a preview — the cards, the state header.  Returns `null`

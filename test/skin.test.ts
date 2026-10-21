@@ -15,7 +15,9 @@ import {
   spriteToRows,
   TRANSPARENT,
 } from '../src/skin/pixels.ts';
-import { BODY_SCALE, FACES, LIVE_ZOOM } from '../src/skin/geometry.ts';
+import {
+  BODY_SCALE, FACES, LCD_ZOOM, LIVE_ZOOM, RESIDENT_CROP, RESIDENT_ZOOM, residentCanvasZoom,
+} from '../src/skin/geometry.ts';
 import { faceFor, hasActionBody, hasBody, upscaleDrawing, usableFace } from '../src/skin/face.ts';
 import { applyDiff } from '../src/skin/overrides.ts';
 import { assign, setSelection, usageIndex, usedBy } from '../src/skin/library.ts';
@@ -195,6 +197,45 @@ test('geometry: every face keeps maxOffset === padX and the 4× body plan', () =
   assert.equal(FACES.avatar.canvasH, FACES.avatar.size + FACES.avatar.baseY * 2);
   assert.equal(FACES.body.canvasH, FACES.body.size + FACES.body.baseY * 2);
   assert.equal(LIVE_ZOOM, 1 / 2);
+  assert.equal(LCD_ZOOM, 1 / 4);
+  assert.equal(RESIDENT_ZOOM, 1 / 8);
+});
+
+test('geometry: the Resident layer shows the whole body in the box the avatar crop used', () => {
+  // 状态栏从"头像裁切"换成"全身"时，**盒子必须一模一样大** —— 状态栏是宿主的一行，
+  // 它因为她换了张脸而长高或变宽都是回归。
+  const bodyBox = FACES.body.canvasW * RESIDENT_ZOOM;
+  const avatarBox = FACES.avatar.canvasW * LIVE_ZOOM;
+  assert.equal(bodyBox, 20);
+  assert.equal(bodyBox, avatarBox);
+  assert.equal(FACES.body.size * RESIDENT_ZOOM, FACES.avatar.size * LIVE_ZOOM, '人一样高');
+  // 1:8 是一次重采样（所以那一层画布不开 pixelated）；液晶那层仍是整数比。
+  assert.equal(Number.isInteger(1 / RESIDENT_ZOOM), true);
+  assert.equal(Number.isInteger(1 / LCD_ZOOM), true);
+});
+
+test('geometry: the Resident window is the middle RESIDENT_CROP of the canvas, in a box that never moves', () => {
+  assert.equal(RESIDENT_CROP, 3 / 4);
+  for (const face of ['avatar', 'body'] as const) {
+    const boxZoom = face === 'body' ? RESIDENT_ZOOM : LIVE_ZOOM;
+    const spec = FACES[face];
+    const box = spec.canvasW * boxZoom;                    // the pill's box, unchanged
+    const canvas = spec.canvasW * residentCanvasZoom(boxZoom);  // the element inside it
+    assert.equal(box, 20, `${face}: the status bar's box must stay 20 CSS px`);
+    assert.ok(canvas > box, `${face}: the canvas must be BIGGER than the box — that is the zoom-in`);
+    // 窗口 = 画布的 RESIDENT_CROP = 盒子（多出来的部分正好被 overflow:hidden 裁掉）
+    assert.ok(Math.abs(canvas * RESIDENT_CROP - box) < 1e-9);
+    // 被裁掉的那一圈，在**素材像素**里有多少：
+    const trimmed = (spec.canvasW * (1 - RESIDENT_CROP)) / 2;
+    assert.ok(trimmed > spec.padX, `${face}: the trim must eat into the face, or there is no gain`);
+    assert.equal(trimmed, face === 'body' ? 20 : 5);
+  }
+  // 画布上每一个像素在屏幕上占多少：裁了之后是没裁的 1/RESIDENT_CROP 倍 ——
+  // 这就是这次改动的全部收益（角色 11.6 → 15.5 CSS px 高）。
+  const perPxPlain = 20 / FACES.body.canvasW;
+  const perPxCropped = 20 / (FACES.body.canvasW * RESIDENT_CROP);
+  assert.ok(Math.abs(perPxCropped / perPxPlain - 1 / RESIDENT_CROP) < 1e-9);
+  assert.equal((1 / RESIDENT_CROP).toFixed(2), '1.33');
 });
 
 // ── overrides ──
@@ -351,13 +392,19 @@ test('storage', async (t) => {
       v: 1,
       skin: 'whale-chan',
       assignments: { 'whale-chan': { tool: ['a1'] } },
+      care: { full: 60, fullAt: 1000 },
+      // 老版本写的两个键：不再是 schema 的一部分，读出来也**没人认领**
+      // （skin/display.ts 整个删掉了，状态栏只演动画）。
       dockText: 'left',
+      dockLineWidth: 'wide',
     });
     const doc = readStored();
     assert.equal(doc.v, 1);
     assert.equal(doc.skin, 'whale-chan');
     assert.deepEqual(doc.assignments?.['whale-chan']?.tool, ['a1']);
-    assert.equal(doc.dockText, 'left');
+    assert.deepEqual(doc.care, { full: 60, fullAt: 1000 });
+    // 那两个键既不进类型、也没有任何读者（skin/display.ts 已删）。 它们会原样留在
+    // JSON 里（写入是"合并补丁"，从不重建整份文档），这没有代价 —— 只是没人看。
   });
 
   await t.test('foreign, malformed and non-object payloads read as an empty store', () => {

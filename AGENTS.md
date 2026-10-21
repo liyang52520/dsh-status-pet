@@ -3,16 +3,24 @@
 Whale-chan (鲸鱼娘) — a tiny pixel-art whale maid — lives in the DSH conversation
 composer dock (the status bar above the chat input).  **It shows what the agent is
 doing** — sleeping when nothing happens, working while a tool runs, bowing up when
-something needs your approval, sheepish when a turn fails.  **It also talks**: a
-speech line sits beside the avatar (left / right / off, a setting) and rotates, rendered
-with the REAL context of what you are doing (`{file}`, `{cmd}`, `{pat}`, `{secs}`, …), and
-the click popup shows the very same line.  V2 gave her **22 states** and **sequences + bridges**; **V3 gave her a discourse
+something needs your approval, sheepish when a turn fails.  The dock itself is
+**animation only** — the WHOLE character, no avatar crop and no text beside it — while
+**she still talks**: a line is still written for the state she is in and rendered with the
+REAL context of what you are doing (`{file}`, `{cmd}`, `{pat}`, `{secs}`, …), and it is read
+on the click popup's screen (that caption is the only place a line is ever displayed, and
+nothing can switch it off).  V2 gave her **22 states** and **sequences + bridges**; **V3 gave her a discourse
 engine** — a recency window so she stops repeating herself, bursts and murmurs so the
 rhythm is not a metronome, **event reactions** to what YOU just did, **topic continuity**
 (same file / new file / the Nth one), and a mood that shifts with a losing or winning
 streak.  ~3,200 lines per locale.  Click it and a **Tamagotchi pops up**: an anchored
 panel whose screen holds two care meters, the pet's whole body and the same line the dock
 is saying, plus three keys — **A 抚摸 / B 状态 / C 喂食** — that actually do something.
+And she is not a looping animation standing in the middle of the screen: the body **walks**.
+`behavior/roam.ts` decides where she is on the LCD's ground, `platform/roam.ts` writes that
+position as a transform on its own layer, and while her legs move the LCD plays one of her own
+walk actions (the same deal feeding makes — the dock still owns the line).  She crosses the
+screen, turns to face the way she goes, and stops **where she stands** whenever you pet her,
+feed her, flip to the info page or the dock says she is asleep.
 The Settings tab swaps **skins**, shows her
 whole **action library** one animation at a time, and lets you change **which of a
 skin's own actions each state plays**.
@@ -21,9 +29,9 @@ skin's own actions each state plays**.
 
 | Layer | Where | What lives here | Rendering |
 |---|---|---|---|
-| Resident | dock, far left | the pet itself, plus her **speech line** when enabled | the 32 px **avatar** face, backing 40×40, at `LIVE_ZOOM` → **16 CSS px of art**; the line is plain 12 px text in a **fixed-width box** (long lines scroll inside it, so the dock never moves) |
-| Peek | the click popup — her little machine | the LCD: two care meters, the **full body** on a ground line, the info page, and three keys | the 128 px **body** face, backing 160×160, at `LCD_ZOOM` → **32 CSS px of art** (a skin without a body shows the avatar at 1:1, same 32 px) |
-| Workshop | Settings → Status Pet | skin cards, the dock-line setting, ONE axis **状态** / **动作** | 状态 header at `LIVE_ZOOM`; 动作 board at 1:1; every library row a PLAYING thumbnail at 1:1 |
+| Resident | dock, far left | the pet itself — animation only, no line | the 128 px **body** face, backing 160×160, at `RESIDENT_ZOOM = 1/8` → **20 CSS px of box**, exactly the box the old avatar crop filled (`40 × LIVE_ZOOM`), so the status bar never changes size.  Inside that box it shows only the middle `RESIDENT_CROP = 3/4` of the canvas (a 26.67 px canvas clipped by a 20 px window, `overflow:hidden`) — **14.5 rather than 11.6 CSS px of character**.  `smooth`, not `pixelated`: 1:6 is a resample (surface.ts's `canvasAttrs`) |
+| Peek | the click popup — her little machine | the LCD: two care meters, the **full body** on a ground line, **the speech line** (the only place it is displayed), the info page, and three keys | the 128 px **body** face, backing 160×160, at `LCD_ZOOM` → **32 CSS px of art** (a skin without a body shows the avatar at 1:1, same 32 px) |
+| Workshop | Settings → Status Pet | skin cards, ONE axis **状态** / **动作** (the two display settings are gone — see below) | 状态 header at `LIVE_ZOOM`; 动作 board at 1:1; every library row a PLAYING thumbnail at 1:1 |
 
 ---
 
@@ -34,12 +42,12 @@ skin's own actions each state plays**.
 | Package | `@local/dsh-status-pet` — client-plugin bundle, flat root |
 | Mount points | `conversation.composer.dock` (id `status-pet`, order **−1000**, far left); `settings.section` (order 30, after agent-presets) |
 | Rendering | Canvas 2D, **integer ratios only** |
-| Sprite model | One action = one animation with TWO faces — `art.avatar` (required) and `art.body` (optional, falls back to avatar at 4×), 1–8 frames. Frame `ms` / `dx` / `dy` are SINGLE SOURCE. A state holds a list of action ids (≤64); empty/absent = follow idle. The dock leads, the popup mirrors. |
-| Text model | TWO kinds of text, deliberately separate — the **status** (22 keys + `toolNamed`, tooltip + `aria-label`, derived from facts, never moved by artwork) and the **line** (~3,200 per locale across five layers: state pools with **sequences**, **bridges** per transition, **continuers** (murmurs), **events** (edge reactions) and **topics** (target continuity), rendered with live context variables). The dock OWNS the line and hands the same string to the popup. |
+| Sprite model | One action = one animation with TWO faces — `art.avatar` (required) and `art.body` (optional, falls back to avatar at 4×), 1–8 frames. Frame `ms` / `dx` / `dy` are SINGLE SOURCE. A state holds a list of action ids (≤64); empty/absent = follow idle. The dock leads, the popup mirrors. **The two LIVE layers both draw the body face** (`activeSkin()` / `bestSkin()` are the same resolution now); the avatar crop survives only as artwork and as the Workshop's second view. |
+| Text model | TWO kinds of text, deliberately separate — the **status** (22 keys + `toolNamed`, tooltip + `aria-label`, derived from facts, never moved by artwork) and the **line** (~3,200 per locale across five layers: state pools with **sequences**, **bridges** per transition, **continuers** (murmurs), **events** (edge reactions) and **topics** (target continuity), rendered with live context variables). The dock OWNS the line and hands the same string to the popup — which is the only place it is displayed. |
 | Discourse model | `stepDiscourse` is a pure fold: recency window (shuffle-bag), bursts (`beat`), continuers that **do not break sequence memory**, event preemption on fact edges, topic edges that speak once per change, and tone choice biased by mood. Every beat speaks: there is no silent beat. Every rule is unit-tested against synthetic tables (`test/discourse.test.ts`) and the real tables are pinned too (`test/lines.test.ts`, `test/pools.test.ts`). |
 | State model | 22 states + 2 reactions, every one backed by a real signal: pending interaction kind (incl. `plan-review`), running tool calls (name→category, raw args, turn/step, start time, concurrency), assistant stream block kind (text/reasoning/tool-call). |
 | Dependencies | `react` + seeded `@deepseek-ai/dsh-client-ui-primitives` (guarded; native `title` fallback), both from the web shell |
-| Build | **tsdown**, two IIFE builds: `src/index.ts` → `client.js` (648 kB, gzip ≈150 kB), `src/artwork.ts` → `client.artwork.js` (15.6 MB, fetched on demand) |
+| Build | **tsdown**, two IIFE builds: `src/index.ts` → `client.js` (670 kB, gzip ≈159 kB), `src/artwork.ts` → `client.artwork.js` (15.6 MB, fetched on demand) |
 
 ---
 
@@ -59,27 +67,34 @@ src/
     tool-catalog.ts    wire tool name → work category (shell/read/search/write/web/agent/plan/deliver)
     context.ts         argsRaw → line variables; varsForFacts; renderLine (the `{var}`
                        renderer, including the missing-variable fallbacks)
+    roam.ts            「真的在走」的纯策略：休息/走路状态机（位置、朝向、出发与停留
+                       的随机时长，随机源注入）+ WALK_ACTIONS / pickWalkAction ——
+                       px 坐标与时刻入、姿势出，没有 DOM、没有时钟
   labels/                              i18n (shared across layers)
     en.ts  zh.ts       the two shipped locales + the settings copy
     index.ts           NS + LABELS (state copy + ~3200 lines) + translatorOrFallback
     lines/zh.ts        every line entry, zh — 3,192 (GENERATED header, but it IS the source)
     lines/en.ts        every line entry, en — 3,192
   skin/                                artwork model + wardrobe
-    geometry.ts        FACES (avatar 32 / body 128) + headroom + LIVE_ZOOM / LCD_ZOOM
+    geometry.ts        FACES (avatar 32 / body 128) + headroom + the zooms
+                       (LIVE_ZOOM 1/2 for the Workshop, LCD_ZOOM 1/4 for the popup,
+                       RESIDENT_ZOOM 1/8 for the status bar's full body) and
+                       RESIDENT_CROP 3/4 — the window the status bar looks through
     pixels.ts          two-char pixel codec (NIBBLE, parse, serialize, blanks)
     model.ts           Drawing / Frame / Action / Artwork + limits
     face.ts            faceFor (body 4× fallback) / hasBody / offsetScale
     library.ts         action library reads + assignment mutations
     overrides.ts       user diff + sanitizer (applyDiff)
-    storage.ts         schema 1 + read/write (memoized by raw text); `dockText`,
-                       `dockLineWidth`, `care`
-    display.ts         dockText() / dockLineWidth() — the line's placement AND its box width
+    storage.ts         schema 1 + read/write (memoized by raw text); `care`
     tones.ts           action → tone side table (GENERATED), 106 entries
     registry.ts        built-in registry (the chunk installs here)
     documents.ts       documentOf / libraryOf (reads, memoized per store revision)
     resolve.ts         Artwork → ResolvedSkin (pure, identity-memoized)
-    session.ts         LIVE wardrobe: activeSkin, bestSkin, skinFor,
+    session.ts         LIVE wardrobe: activeSkin (the one face both live layers
+                       draw) / bestSkin (the popup's alias for it), skinFor,
                        chooseSkin, saveAssignments, installCatalog, onSkinChange
+    walk.ts            walkActionFor(name) — 这套皮肤演走路用哪个动作（读 document，
+                       挑不到退 null，弹窗于是不走）
     validate.ts        invariant check — no runtime caller; `test/artwork.test.ts`
                        runs it over every built-in
     catalog.ts         built-in artwork (15 MB, frozen, hand-edited)
@@ -94,19 +109,27 @@ src/
                        even called (they detach from the clock)
     raster.ts          sprite → canvas (ImageData / fallback)
     bitmap.ts          pre-rendered sprite bitmaps
-    surface.ts         per-canvas driver (sizing, dirty-check, drawImage)
+    surface.ts         per-canvas driver (sizing, dirty-check, drawImage);
+                       canvasAttrs() owns the `smooth` exception
+    roam.ts            走路的驱动：共享 ticker 上把 roam 的 x 写成一个整数 px 的
+                       transform（同一像素不重写、量一次宽度、hold/reduced 暂停）
     theme.ts           stylesheet (inlined <style>)
   view/                                React components
     pet-canvas.ts      <PetCanvas> — the ONE playing element
     line.ts            useLine — the pure text policy on a self-driving timer
-    line-scroll.ts     the line box: FIXED width + in-box scroll (planScroll + hook)
+    line-scroll.ts     the popup caption's box: FIXED width + in-box scroll
+                       (planScroll + hook)
     reduce-motion.ts   useReducedMotion
     reaction.ts        useReaction
     seat.ts            usePetStatus
-    dock/              pill.ts (the dock button + her line), popup.ts (the little
-                       machine: LCD, three keys, info page), care.ts (its pure
-                       guts: meters, sanitizer, which action counts as "eating")
-    settings/          page.ts, skin-cards.ts, dock-text.ts (关闭/左/右 + 窄/中/宽),
+    dock/              pill.ts (the dock button — the pet, the 20 px window it is
+                       seen through, the status, and the line's ENGINE, which now
+                       feeds the popup only), popup.ts (the little
+                       machine: LCD, the line as a caption, three keys, info page, AND
+                       the walk — it owns the three refs the roam driver needs),
+                       care.ts (its pure guts: meters, sanitizer, which action counts
+                       as "eating")
+    settings/          page.ts, skin-cards.ts,
                        action-panel.ts, action-picker.ts,
                        action-thumb.ts, assignment-list.ts, board.ts, filmstrip.ts,
                        frame-canvas.ts, field.ts, confirm.ts
@@ -122,6 +145,9 @@ test/                                    the gate (node --test, no browser, no d
   scroll.test.ts     planScroll + the spec-equals-CSS pin
   care.test.ts       the popup pet's meters: decay, the sanitizer, the eating ids
                      pinned against the frozen catalog
+  roam.test.ts       the walk: bounds under every random source, a real walk that
+                     starts/turns/arrives, dt clamping, and the walk ids pinned
+                     against the frozen catalog
 ```
 
 `bench/` and `docs/` were **deleted deliberately** — they had no runtime effect (only
@@ -197,7 +223,9 @@ Action    = { id, name, origin?, frameMs, frames: Frame[] }
 Artwork   = { palette: string[], actions: Action[], states: StateTable }
 ```
 
-- `art.avatar` is **required** — the dock's face every action must carry.
+- `art.avatar` is **required** — the 32 px source crop every action must carry (it is no
+  longer drawn by either live layer, but it is the artwork's own anchor and the body-less
+  fallback derives the body FROM it).
 - `art.body` is **optional** — a missing body is derived at 4× from the avatar (`face.ts`).
 - Offsets are authored in avatar units; the body renders `dx × 4`, so one gesture is the same hop on both faces.
 - Everything not a pixel is SINGLE SOURCE — frame count, `frameMs`, `ms`, `dx`/`dy` are shared.
@@ -248,8 +276,8 @@ LCD:  [饱食 ▓▓▓░░] [心情 ▓▓▓▓░]        ← the two meter
 ```
 
 **A 抚摸** is the old whole-panel petting: the `petted` reaction, hearts on the LCD, the mood
-meter up, and `onPet()` back to the dock so the caption and the dock label stay the same
-string.  (The panel is still one big pet button; the keys `stopPropagation`, or B would pet
+meter up, and `onPet()` back to the dock so the animation and the caption stay in step (the
+dock no longer displays the line, but it still owns it).  (The panel is still one big pet button; the keys `stopPropagation`, or B would pet
 her on its way to the info page.)
 
 **B 状态** flips the screen to the info page: the **truth** (`props.status`) plus the action
@@ -263,7 +291,37 @@ animation — and the ground line goes with it.
 `pickEatAction`; `null` when a skin has none, in which case only the meter moves), drops a
 pixel candy on the screen and raises the tummy.  It is the one moment the LCD stops mirroring
 the dock — 2.2 s (`FEED_MS`, paired with the candy's keyframe) and the take goes straight
-back.
+back — and the other moment is **walking**, below.
+
+**Walking (真正意义上的动).**  Until now the popup played in-place animation: the body moved in
+its canvas, the body never moved on the screen, and the dotted ground line was scenery.  Now she
+crosses it.  The split is the same one the rest of the codebase uses:
+
+- `behavior/roam.ts` is the **pure policy**: a `rest → walk → rest` state machine over a
+  position measured as *px from the left end of the walkable range*, where that range is
+  `stage width − pet width` and so `0 / span/2 / span` are exactly flush-left / centred /
+  flush-right (the stage is a centred flex — the two coordinate systems must agree or she
+  starts half a screen off).  A walk picks a target ≥ `minTravelPx` away, faces the way it
+  goes, and ends by *arriving* (the step length clamps onto the target — she never overshoots)
+  or by its deadline, which is `travel time × [1.12, 1.47]` so arriving is the normal case.
+  `dt` comes from the previous tick rather than a fixed 16.7 ms, capped at `maxStepMs`, so a
+  dropped frame or a tab returning from the background cannot teleport her.
+- `platform/roam.ts` is the **driver**: one `addTicker` on the shared clock, `translateX` of a
+  rounded px on the layer it owns, and a write only when that px or the facing actually
+  changes.  The range is measured once at mount and re-measured through a guarded
+  `ResizeObserver` — a layout read per frame is exactly what `surface.ts` avoids.  Its two
+  pauses are `hold` (frozen **where she stands** — not re-centred, which would look worse than
+  not moving) and the shared reduced-motion ref (never walks at all).
+- `skin/walk.ts` + `WALK_ACTIONS` pick the animation: `pangxie-zoulu` first, then
+  `yuandi-piaofu-tabu`, then `gongzuozhuangtai-yuandi-duobu-zhangwang`.  The source material is
+  all "原地" (legs move, the character does not), which is exactly why the translation has to be
+  supplied here.  **No walk action ⇒ no walking** (a skin without one glides otherwise, and
+  gliding reads as a bug), and she keeps mirroring the dock instead.
+- `view/dock/popup.ts` owns the two questions the driver cannot answer: *when* (`roamActive` =
+  the pet page, not feeding, no reaction playing, a walk action exists, and the dock is not
+  saying `sleep`) and *what to play* — while `walking`, the LCD plays the walk action from her
+  own library and stops following the dock, the same trade feeding makes, handed back the tick
+  her legs stop.
 
 **The two meters are the pet's own condition** (`view/dock/care.ts` — pure except for the two
 writes).  Each is stored as **a level plus the instant it was recorded**
@@ -280,7 +338,9 @@ box plus a 5 px bevel, and the keys stretch to the screen (`align-self:stretch`)
 shrank is the pet: `LCD_ZOOM = 1/4` → **32 CSS px of art** on the body face, and a skin with
 no body shows the avatar at 1:1, i.e. the same 32 px.  Every overlay (info page, candy,
 hearts) is absolutely positioned inside a **fixed-height stage**: the panel is anchored, so a
-page flip must not resize it.  Measured 146 × 133 CSS px, against the old 138 × 126.
+page flip must not resize it.  Measured 146 × 133 CSS px, against the old 138 × 126 — now
+146 × 128, because the caption row went from the dock's old 16 px line-height to the meter
+labels' 11 px (the panel is a fixed column, so 5 px off one row is 5 px off the panel).
 
 **The LCD's colours are hard-coded on purpose** — it is a screen, not host chrome, and in a
 dark theme that green is the recognisable thing.  Its scanline layer (and the ground line)
@@ -295,24 +355,28 @@ Two kinds of text, deliberately not the same thing:
 
 | | **status** (truth) | **line** (voice) |
 |---|---|---|
-| Where | tooltip, `aria-label`, the dock's hidden live region | the dock's label + the popup's caption |
+| Where | tooltip, `aria-label`, the dock's hidden live region | the popup's caption — the ONLY place a line is displayed |
 | Source | `t(state)` / `t('toolNamed')` — 22 keys + 1 | **five layers** per locale: state pools (2105), bridges (527), continuers (200), events (240), topics (120) |
 | Chosen by | `deriveState(facts)` | `stepDiscourse` (V3): state + facts + events + topic + recency + beats + mood + tone |
 | Rendered with | nothing | live variables (`{file}` `{cmd}` `{pat}` `{q}` `{url}` `{secs}` `{n}` `{turn}` `{step}` `{nq}` `{why}` `{name}` …) |
 | Must be accurate | yes — a skin change may never move it | no, it is flavour |
 | Can rotate | no | yes — every 7–9.5 s while things change, stretching to 21–28.5 s once the state has been still for a while (never silent: a beat always shows a line) |
 
-**The dock owns the line.**  `useLine` runs in `pill.ts`; the popup is handed the very
-same string as a prop, so the two cannot drift — there is no second rotation.  Petting
-in the popup calls back into the dock (`onPet`), so animation, caption and dock label
-all change together.
+**The dock owns the line, the popup displays it.**  `useLine` runs in `pill.ts` and the
+popup is handed the very same string as a prop, so there is one rotation and one source of
+truth — but the dock itself draws no text any more (状态栏只留动画), so the caption on the
+device is the only reader.  That is why the engine runs **unconditionally**: it used to have
+an `active: false` switch (关闭台词) that stopped drawing AND armed no timer, and a caption
+that disappears when a status-bar setting changes is not a caption.  Petting in the popup
+calls back into the dock (`onPet`), so the animation and the caption still change together.
 
-**The line box is FIXED width, and long lines scroll inside it.**  The dock row is a
-centered flex (the host's `.yhfFVG_dock` is `justify-content:center`), so a label whose
-width followed its text re-centered the entire status bar on every beat — and the longer
-the line, the more room it took from the dock's other items.  `view/line-scroll.ts` owns
-the fix: `planScroll` (pure: whether to scroll, how long one pass takes) plus
-`useLineScroll` (measure `run.scrollWidth` vs the box, then hand the run a duration).
+**The caption box is FIXED width, and long lines scroll inside it.**  It was designed for
+the dock row (a centered flex — the host's `.yhfFVG_dock` is `justify-content:center` — so a
+box whose width followed its text re-centered the whole status bar on every beat), and the
+popup inherited it for the same reason: the panel is ANCHORED, so a caption that grew and
+shrank would breathe the whole device.  `view/line-scroll.ts` owns it: `planScroll` (pure:
+whether to scroll, how long one pass takes) plus `useLineScroll` (measure `run.scrollWidth`
+vs the box, then hand the run a duration).
 **Where it lands is NOT a JS number** — the keyframe ends at
 `translateX(min(0px, calc(var(--status-pet-line-w) - 100%)))`, i.e. "the text's right edge
 against the box's right edge", computed by the browser from the real layout.  That is
@@ -325,15 +389,20 @@ or cadence) remounts it and the pass always starts at the left edge with its fin
 **one pass only** (`animation-iteration-count:1`, filled at the tail), because a line that
 is not changing must never replay itself.  No `ResizeObserver` / `fonts.ready` re-measure —
 that is exactly the "swap the target mid-animation" hazard.  `prefers-reduced-motion` never
-scrolls — it falls back to an ellipsis, still inside the same fixed box.  The popup's caption uses the
-very same box, so the anchored panel does not breathe either.
+scrolls — it falls back to an ellipsis, still inside the same fixed box.  The popup's caption
+is the only user of that box now, and its size is **9 px / 11 px**, paired with the screen's own
+meter labels (`.status-pet-tama-meter-label`): the caption is one small line ON THE DEVICE, not
+the status bar's prose.  Change one of those two numbers and look at the other.
 
-**How wide that box is, the user picks** — 窄 / 中 / 宽 = 48 / 66 / 100 px (default
-**中**), stored as `dockLineWidth` and offered beside the placement.  The dock writes the
-chosen px onto the label as `--status-pet-line-w` (`theme.ts` carries `medium` as the
-pre-paint fallback); the width is therefore a CONSTANT, never derived from the viewport or
-the text.  It is a trade-off the user owns: wider says more at once, narrower takes less
-room and scrolls more.
+**How wide that box is is NOT a user setting.**  It used to be — 窄 / 中 / 宽, stored as
+`dockLineWidth`, next to a 关闭 / 左侧 / 右侧 placement (`dockText`, `skin/display.ts`).  Both
+settings existed only to place and size text in the STATUS BAR, so when the dock went
+animation-only they lost their subject and were deleted outright: the component
+(`view/settings/dock-text.ts`), the module (`skin/display.ts`), the two stored fields and the
+eight label keys.  The caption's box is now the constant `POPUP_LINE_W`
+(`theme.ts`, written onto `.status-pet-popup-title` as `--status-pet-line-w`) — never derived
+from the viewport, the text, or anything a user can move.  An old document that still carries
+`dockText` / `dockLineWidth` is simply not read; see §Storage.
 
 **Where the context comes from.**  `seat.ts` folds DSH's real signals into `PetFacts`
 (§Status sources above); `deriveState` names the WORK; `context.ts` turns a running
@@ -395,17 +464,16 @@ so `popupOpen` could never win and a stale `failed` inflated `failStreak` on eve
 **Rotating text is not allowed in a live region.**  The DOCK owns the one live region — a
 visually hidden, always-mounted `role="status"` node (the popup used to own it, which meant
 a state change was announced only while the popup happened to be open, and owning it in both
-places would announce everything twice).  The line rotates outside it, and the dock label is
-`aria-hidden`; the popup's visible caption is not hidden (hiding visible text is an
-anti-pattern).  The popup is `aria-modal`, takes focus on open, and Escape returns focus to
+places would announce everything twice).  The line never enters it — it is not even in the
+dock any more, it is the popup's caption — and that visible caption is not hidden (hiding
+visible text is an anti-pattern).  The popup is `aria-modal`, takes focus on open, and Escape returns focus to
 the dock button.  The action picker exposes `aria-activedescendant` / `aria-controls` (arrow
 keys move a class, not a focusable row), and the clear-confirm dialog moves focus to its
 Cancel button and handles Escape.
 
-**The line's placement and its width are the second thing a user owns**: `off` / `left` /
-`right` (default `right`) as `dockText`, and `narrow` / `medium` / `wide` (default
-`medium`) as `dockLineWidth` — both via `skin/display.ts`, both offered by
-`view/settings/dock-text.ts`.  `off` arms no timer at all.
+**What a user owns is now exactly two things**: which skin is active, and which of that
+skin's own actions each state plays.  The dock's line and its box went with the status-bar
+text; the toy's care meters are hers, not a setting.
 
 **Editing copy.**  The generator and the documents are GONE.  `src/labels/lines/zh.ts` +
 `src/labels/lines/en.ts` (the entries), `src/behavior/line-pools.ts` (the pool structure)
@@ -430,14 +498,37 @@ FACES = {
   avatar: { size:32, canvasH:40, baseY:4, padX:4, maxOffset:4, canvasW:40 },
   body:   { size:128, canvasH:160, baseY:16, padX:16, maxOffset:16, canvasW:160 },
 }
-LIVE_ZOOM = 1/2
-LCD_ZOOM = 1/4
+LIVE_ZOOM     = 1/2   // the Workshop's avatar previews
+LCD_ZOOM      = 1/4   // the popup's LCD
+RESIDENT_ZOOM = 1/8   // the status bar's box (20 CSS px), canvas 1/6 after the crop
+RESIDENT_CROP = 3/4   // …and the status bar only looks through its middle 3/4
 BODY_SCALE = 4
 ```
 
-**Integer ratios only.**  The dock and the popup render into their full backing store and
-set the CSS box to half / a quarter — the sprite is never re-rendered smaller, only the
-element shrinks, so `pixelated` stays crisp.
+**Integer ratios only.**  Every layer renders into its full backing store and sets the CSS
+box to a whole fraction of it — the sprite is never re-rendered smaller, only the element
+shrinks, so `pixelated` stays crisp.  The one exception is the Resident layer's 1:8
+(the canvas ends up at 1:6, because of the crop below), which is a **resample** rather than
+a pixel-perfect scale: at that ratio nearest neighbour keeps 1 of every 36 pixels and the pet
+falls apart, so that canvas is drawn with `imageRendering: auto` (`canvasAttrs(..., smooth)`,
+asked for by `pill.ts` only).  The box is still exactly `160 × 1/8 = 20` CSS px — the same box
+the old `40 × 1/2` avatar crop filled — and `test/skin.test.ts` pins that equality, because the
+status bar must not change size because she changed faces.
+
+**The status bar looks through a 3/4 window, on purpose.**  A 160 px canvas is a 128 px face
+plus 16 px of offset headroom on each side, and **no frame in the frozen catalog uses `dx`/`dy`
+at all** (0 of 424) — so in a 20 px thumbnail that ring is pure dead space.  `RESIDENT_CROP = 3/4`
+therefore clips it away: the canvas element is scaled to 26.67 CSS px and centred inside the
+20 px box, which `overflow:hidden` masks (`.status-pet-resident`; a mask, not a second
+resample).  Character height goes **11.6 → 15.5 CSS px**.
+
+Why exactly 3/4 and not tighter — measured over all 106 actions (`test/artwork.test.ts` gates
+it): the character herself (plus anything she holds) stays inside ±46 px of the centre, but 18
+actions carry props or orbiting effects out to the full ±64; 3/4 = ±60 clips **25 of 106
+actions by at most 4 px** — under 0.7 CSS px, invisible — while 112/104 would cut 8/12 px and
+leave a prop with a flat edge.  So the trim takes prop fringe, not props.  THAT is the trade the
+user asked for ("有损但看得清"): it is the one place in this plugin where a big downscale is
+deliberately lossy, and the gate fails if a re-bake ever makes it lossier than a trim.
 
 ### The player
 
@@ -476,14 +567,14 @@ element shrinks, so `pixelated` stays crisp.
 { "v": 1,
   "skin": "whale-chan",
   "assignments": { "whale-chan": { "tool": ["xie-daima"] } },
-  "dockText": "right",
-  "dockLineWidth": "medium",
   "care": { "full": 89, "fullAt": 0, "joy": 77, "joyAt": 0 } }
 ```
 
-`dockText` (`off` / `left` / `right`) and `dockLineWidth` (`narrow` / `medium` / `wide`)
-are both optional; an unknown or absent value reads as the default, and an invalid one is
-never written.  The schema version does not move.
+That is the whole document.  `dockText` / `dockLineWidth` used to live here (the line's
+placement and box width); both settings were deleted, they are no longer part of `Stored`,
+and nothing looks them up.  They are not actively stripped either — a write merges a patch
+into the document rather than rebuilding it — so an old install's JSON may still carry them,
+unread and harmless.  The schema version does not move.
 
 `care` is the popup pet's own tummy/mood (level + the instant it was recorded);
 `view/dock/care.ts` owns its meaning and its sanitizer, and it can never move the status —
@@ -540,7 +631,12 @@ talk out — every beat that lands still says a line; there is no silent beat.
 The popup pet's own care knobs are deliberately NOT here: they are `CARE` in
 `view/dock/care.ts` (decay windows, what a feed or a pet is worth, the low-water mark),
 because they are the toy's clock, not the agent's rhythm — tuning one must never change how
-she talks about your work.
+she talks about your work.  The same goes for `ROAM` in `behavior/roam.ts` (`speed` 15 px/s,
+`edgePx`, `minTravelPx`, `minSpanPx`, the wake/rest windows, `walkSlack`, `maxStepMs`): how
+much she wanders is the toy's own business.  The numbers are small on purpose — she walks
+across ~70 px of LCD, so 15 px/s is one body-width every ~2 s, a stroll rather than a dash,
+and `restMs` (3.5–9.5 s) is deliberately longer than a walk (~2–4 s): she is a pet standing
+on a screen, not a screensaver.
 
 ---
 
@@ -584,7 +680,7 @@ she talks about your work.
 
 ## Testing
 
-`pnpm test` runs the whole gate — ten files, 110 tests, all green in ~0.4 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
+`pnpm test` runs the whole gate — eleven files, 125 tests, all green in ~0.5 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
 
 ```bash
 pnpm typecheck   # tsc --noEmit (src AND test)
@@ -608,7 +704,8 @@ What it covers, in the order the old suite used to cost the most:
   completion across a murmur, event priority, the mood counter, reduced motion;
 - **the artwork** (`artwork.test.ts`): `skin/validate.ts` over the whole catalog, tone
   coverage, no orphan action, resolution totality and memoization, the registry's
-  refuse-to-half-install rule;
+  refuse-to-half-install rule, and the Resident window's trim (measured over every frame:
+  how many actions lose how many pixels — the status bar may trim prop fringe, never more);
 - **the wardrobe** (`skin.test.ts`): the pixel codec, the 4× body fallback, the assignment
   sanitizer, the library rules, storage identity and the refused-write path;
 - **the player and the line box** (`player.test.ts`, `scroll.test.ts`): the pure tick
@@ -616,7 +713,12 @@ What it covers, in the order the old suite used to cost the most:
   expression computes;
 - **the popup pet's care** (`care.test.ts`): the linear decay (never negative, never NaN, a
   future anchor rejected), the sanitizer over every shape of garbage, `bump`'s clamps, and
-  the eating ids pinned against the frozen catalog.
+  the eating ids pinned against the frozen catalog;
+- **the walk** (`roam.test.ts`): she never leaves the walkable range — under NaN, Infinity,
+  out-of-range and 60 real pseudo-random seeds — the state machine really starts, turns to
+  face, arrives and rests (both directions), `dt` is frame-rate independent and clamped, a
+  clock jump stops her in place instead of teleporting, and the walk ids are pinned against
+  the frozen catalog.
 
 It is a gate on the *pure* layers.  A browser-only behaviour — the shared rAF, the
 visibility gate, the surface lifecycle — is argued in the code and has to be exercised by
@@ -634,10 +736,11 @@ pnpm build       # then refresh the DSH web GUI
 ### Manual checklist
 
 1. Whale-chan at the far left, bobbing and blinking.  Hover → instant tooltip; focus → ring.
-2. Click → **the machine** above the pet, ~146 × 133 CSS px: a green LCD with the two care
+2. Click → **the machine** above the pet, ~146 × 128 CSS px: a green LCD with the two care
    meters, the 32 CSS px body standing on its ground line, the SAME frame the dock is
-   playing, the same line as the caption, and three keys.  A (or clicking the panel) → hearts
-   + a `petted` line in both places; B → the info page (the real status + 在演：<动作名>), the
+   playing, the caption (the line's only home), and three keys.  A (or clicking the panel) →
+   hearts + a `petted` caption, animated in the popup and in the dock at once; B → the info
+   page (the real status + 在演：<动作名>), the
    pet hidden and the key lit; C → an eating action, a candy dropping and 饱食 jumping —
    reload and the meter is still where it was (the record is persisted), while 心情 slides
    down over hours, never within one sitting.  Escape / outside click closes.
@@ -647,17 +750,24 @@ pnpm build       # then refresh the DSH web GUI
 4. Settings → skin cards, 状态/动作 axis, 状态 opens as two columns.  The header plays the selected state's rotation; hovering a row previews that action.  The 24-row state column **scrolls inside its own box** (it must not grow with its content): scroll it to the bottom, pick one of the 2 reactions, and the page itself must not have jumped; the vertical divider still reaches the bottom of the right column, **and the scroll box itself reaches it too** — no blank band under the state list while the library beside it runs to the bottom.
 5. 动作 view: picker, 1:1 board, live preview, filmstrip — nothing writes.
 6. Change assignment → dock and popup play it.  Reload → assignment persists.
-7. The line sits to the RIGHT of the avatar, changes every 7–9.5 s, never repeating the
-   previous one — and it names the real thing: the file on a `read`, the command on a
-   `shell`, the pattern on a `search`, the seconds on a `slow`.  Run a command with a
-   long name, and with a very long one: the pill must not get wider, the line must scroll
-   inside its box instead of truncating mid-word, and the dock's neighbours must not move.
-8. Open the popup: the caption is the SAME line the dock is showing, and it follows the
-   dock's rotation — then click the panel: hearts AND the caption/label switch to a
-   `petted` line together.
-9. Settings → 关闭 / 左侧 / 右侧 flips it instantly and survives a reload; 台词宽度
-   窄 / 中 / 宽 changes the box at once.  With 关闭, only the hover tooltip remains.  With
-   VoiceOver on: a state change is announced once, and rotating lines are never spoken.
+7. The status bar is **animation only**: no text beside the pet, ever — not while a tool
+   runs, not while a line would have been drawn.  The pet is the WHOLE character now
+   (`RESIDENT_ZOOM`), still a 20 CSS px box, so the dock row's height must not change; the
+   pill is narrower than it used to be (the line box is gone), and the dock's neighbours
+   simply sit closer to her.  Inside that box she fills the frame: the visible window is the
+   middle 3/4 of the canvas (`RESIDENT_CROP`), so she is ~1.33× the size she was at the same
+   box — no clipped limb, no flat-edged prop, no visible seam where the window cuts.
+8. Open the popup: the caption is a real line — it names the file on a `read`, the command
+   on a `shell`, the pattern on a `search`, the seconds on a `slow` — and it changes every
+   7–9.5 s, never repeating the previous one.  Long lines scroll inside the fixed box and the
+   panel does not breathe.  Then click the panel: hearts AND the caption switch to a `petted`
+   line together.  **Nothing can hide the caption**: there is no 关闭台词 switch any more, and
+   it must not care about any status-bar state — open the popup, leave it open, and the
+   caption stays for the whole session.
+9. Settings → the two display rows are **gone** (皮肤 cards then 状态/动作 directly); the
+   page has no 台词位置 / 台词宽度 controls and stored values for them change nothing.  With
+   VoiceOver on: a state change is announced once (the dock's hidden live region), and
+   rotating lines are never spoken.
 10. Watch one thing through several states (e.g. read → edit → shell → done): at each
     transition she should say something that **picks up the previous line** (a bridge),
     not something unrelated.
@@ -675,6 +785,17 @@ pnpm build       # then refresh the DSH web GUI
     stretch out (×1.5, ×2, … up to ×3 = 21–28.5 s) instead of tapping along at the same
     cadence for an hour.  While a long tool runs, a short murmur ("嗯…") should slip in
     between real sentences — and the thought should still finish afterwards.
-15. **No blank beat**: leave one state running for a few minutes — the label (and the popup
-    caption, if open) never goes blank and never shrinks; every beat that lands is a real
-    line, and the dock's neighbours never shift.
+15. **No blank beat**: leave one state running for a few minutes with the popup open — the
+    caption never goes blank and never shrinks; every beat that lands is a real line, and the
+    dock's neighbours never shift.
+16. **She walks** (open the popup and watch for ~15 s): she stands for a few seconds, then
+    walks to somewhere else on the LCD — the body actually travels across the ground line,
+    it does not slide from the middle, and she turns to face the way she is going (a mirror,
+    not a second set of frames).  The panel must NOT move while she does (it is anchored to
+    the dock pill, not to her).  Pet her mid-walk: she stops **where she is** and plays the
+    `petted` reaction there, then carries on from that spot when it ends — she must not snap
+    back to the middle.  Same for C 喂食 and for B 状态.  Send a message and let the agent go
+    quiet past `sleepAfterMs`: asleep, she stops patrolling where she stands.  With
+    `prefers-reduced-motion` on, she never walks at all — centred, playing the dock's frame.
+    Close and reopen the popup: she starts from the middle again (the position is per-open,
+    deliberately not stored).

@@ -9,9 +9,13 @@
 //   state    the state or reaction to play (default: 'idle')
 //   reaction an owner-driven transient reaction (the popup feeds this)
 //   follow   mirror the dock's take and phase (the popup)
-//   zoom     CSS scale applied to the finished canvas (LIVE_ZOOM for the live
-//            layers; 1 for the Workshop).  The sprite is never re-rendered
-//            smaller — only the element shrinks, so `pixelated` stays crisp.
+//   zoom     CSS scale applied to the finished canvas (RESIDENT_ZOOM / LCD_ZOOM
+//            for the live layers; 1 for the Workshop).  The sprite is never
+//            re-rendered smaller — only the element shrinks, so `pixelated`
+//            stays crisp.
+//   smooth   the one canvas that is NOT `pixelated`: a very large downscale
+//            (the Resident layer's 1:8) is a resample, not a pixel-perfect
+//            scale — see platform/surface.ts's canvasAttrs.
 //   scale    canvas px per sprite px (default depends on face: avatar→4, body→1)
 //   interactive  when false the canvas is bare — no button, no tooltip, no
 //                click-to-pet — for cards and rows that sit inside their own
@@ -86,6 +90,9 @@ export interface PetCanvasProps {
   lead?: boolean;
   scale?: number;
   zoom?: number;
+  /** Draw the scaled canvas with smoothing instead of nearest neighbour.  Only
+   *  the Resident layer asks for it (a 1:8 downscale). */
+  smooth?: boolean;
   interactive?: boolean;
   className?: string;
   /** Report a roll of the animation (the dock picks a speech line for that
@@ -168,14 +175,22 @@ export function PetCanvas(props: PetCanvasProps) {
   // The initial canvas size, before the surface has resolved anything.  It must be
   // the SAME geometry the surface will pick (FACES), or React's width/height
   // attributes and `prepare()` disagree and the first frames get cleared.
-  const initFace: FaceName = source.kind === 'best'
-    ? 'body'
-    : (source.kind === 'skin' || source.kind === 'action') && source.face ? source.face : AVATAR_FACE;
+  // `active` and `best` both mean "the live face", which is the body whenever the
+  // artwork carries one and the avatar otherwise (session.activeSkin) — so those
+  // two kinds must ASK for the resolved face instead of assuming the body.  A
+  // body-less skin that assumed the body would render its first frame with body
+  // geometry (160 px of backing) while the surface then re-plans it to the avatar
+  // (40 px), i.e. one frame at the wrong size.
+  const initFace: FaceName = source.kind === 'active'
+    ? activeSkin().face
+    : source.kind === 'best'
+      ? bestSkin().face
+      : (source.kind === 'skin' || source.kind === 'action') && source.face ? source.face : AVATAR_FACE;
   const initScale = props.scale ?? (initFace === AVATAR_FACE ? 4 : 1);
   const spec = FACES[initFace];
   const pw = spec.canvasW * initScale;
   const ph = spec.canvasH * initScale;
-  const attr = canvasAttrs(pw, ph, pw * zoom, ph * zoom);
+  const attr = canvasAttrs(pw, ph, pw * zoom, ph * zoom, props.smooth);
 
   if (!interactive) {
     return h('canvas', { ref: canvasRef, 'aria-hidden': true, ...attr });

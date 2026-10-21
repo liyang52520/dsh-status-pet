@@ -16,6 +16,10 @@
 // 停顿重新计时。
 //
 // reduced motion 下不武装计时器（引擎也只认状态/事实/事件的边沿）。
+//
+// **没有"关掉"这一档了。** 以前状态栏那句台词可以整个关掉（`active: false` 不抽、
+// 不计时）；状态栏现在只演动画，而这台引擎的唯一出口就是弹窗的字幕 —— 它必须一直是
+// 活的，否则打开弹窗看到的是一个停在几分钟前的陈旧句子。
 
 import { React } from '../platform/deps.ts';
 import { stepDiscourse } from '../behavior/discourse.ts';
@@ -43,8 +47,6 @@ export interface UseLineInput {
   /** 界面边沿的序号。 */
   uiSeq?: number;
   running?: boolean;
-  /** false = 设置里关掉了：不抽、不渲染、不计时。 */
-  active?: boolean;
 }
 
 /** 话题的内容签名。 用它当依赖，而不是对象身份 —— 调用方每次渲染都会新建对象。
@@ -93,7 +95,6 @@ export function freshEdges(
 /** 当前该显示哪一条台词的 id（无可显示时为 null）。 */
 export function useLine(input: UseLineInput): string | null {
   const reducedRef = useReducedMotion();
-  const active = input.active !== false;
   const { state, tone, topic, turn, running } = input;
   const factsKey = input.key;
   const topicKey = topicSig(topic);
@@ -106,18 +107,9 @@ export function useLine(input: UseLineInput): string | null {
   const [tick, setTick] = React.useState(0);
 
   // 依赖：状态 / 事实签名 / 两种边沿的序号 / 音区 / 停顿那一格。
-  const key = active
-    ? [state, factsKey, String(input.eventSeq ?? ''), String(input.uiSeq ?? '')].join('\u0000')
-    : '';
+  const key = [state, factsKey, String(input.eventSeq ?? ''), String(input.uiSeq ?? '')].join('\u0000');
 
   React.useEffect(() => {
-    if (!active) {
-      discourseRef.current = null;
-      consumedFacts.current = undefined;
-      consumedUi.current = undefined;
-      setId(null);
-      return;
-    }
     // 消费放在 effect 里：严格模式的双跑不会把同一条边沿说两遍。
     const feed = freshEdges(
       {
@@ -151,7 +143,7 @@ export function useLine(input: UseLineInput): string | null {
     return () => clearTimeout(timer);
     // 依赖里只有原始值：`input.events` / `input.uiEvents` / `topic` 的身份每次渲染都会
     // 变，但它们只在各自的序号真的前进时才被读到（那时 effect 一定会重跑）。
-  }, [key, tick, active, state, factsKey, tone, turn, running, topicKey, input.eventSeq, input.uiSeq, reducedRef]);
+  }, [key, tick, state, factsKey, tone, turn, running, topicKey, input.eventSeq, input.uiSeq, reducedRef]);
 
   return id;
 }

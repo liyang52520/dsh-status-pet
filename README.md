@@ -63,9 +63,13 @@ maths.  What it cannot see — how she actually moves — is the manual checklis
 ```json
 { "v": 1, "skin": "whale-chan",
   "assignments": { "whale-chan": { "tool": ["xie-daima"] } },
-  "dockText": "right", "dockLineWidth": "medium",
   "care": { "full": 89, "fullAt": 1792144943818, "joy": 77, "joyAt": 1792144781551 } }
 ```
+
+That is the whole document: which skin, which of its own actions each state plays,
+and how the pet herself is doing.  (An older install's JSON may still carry `dockText`
+/ `dockLineWidth` — the status-bar line's placement and width.  Those two settings were
+deleted when the status bar became animation-only; nothing reads them.)
 
 The artwork (15 MB of pixel data) is never stored — only a handful of action ids.
 The diff is written against the authored assignment, so a state the user never

@@ -1,22 +1,24 @@
-// The dock pill (Resident layer): a button holding the live avatar, plus its
-// click popup.  The status comes from the seat props through `usePetStatus` and
-// `deriveState`; the popup mechanism is the same anchored panel the host's
-// "context used" meter uses.
+// The dock pill (Resident layer): a button holding the live pet — the WHOLE
+// character (RESIDENT_ZOOM), not the avatar crop — plus its click popup.  The
+// status comes from the seat props through `usePetStatus` and `deriveState`; the
+// popup mechanism is the same anchored panel the host's "context used" meter uses.
 //
 // Two pieces of text live here, and they are deliberately different things:
 //
-//   ① the STATUS (the tooltip and the accessible name) — what the agent is
-//      doing, derived from facts, short and true.  A skin change must never
-//      move it.
-//   ② the LINE (the dock's own label, and the popup's caption) — the pet's
-//      voice, drawn from the pool of the state she is in, narrowed by the tone
-//      of the action she is currently playing, and **rendered with the real
-//      context** (`{file}`, `{cmd}`, `{secs}`, …) so she talks about the thing
-//      you are actually doing.  The DOCK owns it: the popup is handed the very
-//      same string, so the two can never drift apart.
+//   ① the STATUS (the tooltip, the accessible name, and the one live region) —
+//      what the agent is doing, derived from facts, short and true.  A skin
+//      change must never move it.
+//   ② the LINE — the pet's voice, drawn from the pool of the state she is in,
+//      narrowed by the tone of the action she is currently playing, and
+//      **rendered with the real context** (`{file}`, `{cmd}`, `{secs}`, …) so she
+//      talks about the thing you are actually doing.  The DOCK owns it and hands
+//      the popup the very same string, so the two can never drift apart — but
+//      the dock no longer DISPLAYS it (状态栏只留动画): the caption on the device
+//      is where the line is read.
 //
-// The line is the one thing the user governs here — 关闭 / 左侧 / 右侧, stored
-// through skin/display.ts.
+// The line engine therefore runs unconditionally.  There is no 关闭台词 switch
+// any more and there must never be one again: the popup's caption is not a
+// function of anything in the status bar.
 
 import {
   React,
@@ -32,11 +34,8 @@ import type { PetFacts } from '../../behavior/facts.ts';
 import { renderLine, varsForFacts } from '../../behavior/context.ts';
 import { STATES } from '../../behavior/vocabulary.ts';
 import type { Tone } from '../../behavior/vocabulary.ts';
-import { LIVE_ZOOM } from '../../skin/geometry.ts';
+import { BODY_FACE, FACES, LIVE_ZOOM, RESIDENT_ZOOM, residentCanvasZoom } from '../../skin/geometry.ts';
 import { activeSkin } from '../../skin/session.ts';
-import { dockLineWidth, dockText, onDockLineWidthChange, onDockTextChange } from '../../skin/display.ts';
-import type { DockLineWidth, DockText } from '../../skin/display.ts';
-import { DOCK_LINE_WIDTH_PX } from '../../skin/display.ts';
 import { ACTION_TONES } from '../../skin/tones.ts';
 import { translatorOrFallback } from '../../labels/index.ts';
 import { THEME } from '../../platform/theme.ts';
@@ -46,7 +45,6 @@ import type { DockSeatProps } from '../seat.ts';
 import { PetCanvas } from '../pet-canvas.ts';
 import type { SkinSource } from '../pet-canvas.ts';
 import { useLine } from '../line.ts';
-import { useLineScroll } from '../line-scroll.ts';
 import { DockPopup } from './popup.ts';
 
 /** Module-level so its identity is stable: a fresh source object per render
@@ -82,6 +80,17 @@ export function DockPet(props: DockSeatProps | null) {
   const { facts, toolName, events: factEvents, eventSeq } = usePetStatus(props);
   const state = deriveState(facts);
   const skin = activeSkin();
+  // 状态栏演**全身**：160 的全身脸按 1:8 缩 = 20 CSS px 的盒子，和从前那个头像裁切
+  // 按 1:2 缩出来的盒子一样大 —— 换了张脸，状态栏不长高（几何见 skin/geometry.ts）。
+  // 没有全身脸的皮肤退回头像脸，那就用工作台那一档 1:2：盒子同样是 20px。
+  const residentBody = skin.face === BODY_FACE;
+  const boxZoom = residentBody ? RESIDENT_ZOOM : LIVE_ZOOM;
+  const boxPx = FACES[skin.face].canvasW * boxZoom;
+  // 盒子 20px 里只放**中间 3/4** 那扇窗（RESIDENT_CROP）：画布元素因此比盒子大
+  // （26.67px），由盒子 `overflow:hidden` 裁掉多出来的部分。 指令里说得明白：在状态
+  // 栏上"有损但看得清"是划算的 —— 裁掉的那一圈本来就是位移余量（冻结素材里 106 个
+  // 动作没有一个用过 dx/dy），代价只是 25 个动作的道具毛边被切掉 ≤4 px。
+  const residentZoom = residentCanvasZoom(boxZoom);
 
   // ── Interactions ──
   const { reaction, react } = useReaction();
@@ -91,13 +100,6 @@ export function DockPet(props: DockSeatProps | null) {
   // playing, else the derived state.  It governs the artwork AND the line.
   const face = reaction || state;
 
-  // ── The two things the user can move here ──
-  const [place, setPlace] = React.useState<DockText>(() => dockText());
-  React.useEffect(() => onDockTextChange(() => setPlace(dockText())), []);
-  // 台词框有多宽（窄 / 中 / 宽）。 它是一个**固定值**：dock 那行居中，框宽要是跟着
-  // 台词走，每一拍换台词都会让整条状态栏重新居中。 宽度变了 hook 会自己重量。
-  const [lineWidth, setLineWidth] = React.useState<DockLineWidth>(() => dockLineWidth());
-  React.useEffect(() => onDockLineWidthChange(() => setLineWidth(dockLineWidth())), []);
   // The action she is playing right now → its tone.  Reported by the surface on
   // a roll (every few seconds), never per frame.
   const [actionId, setActionId] = React.useState<string | null>(null);
@@ -138,12 +140,10 @@ export function DockPet(props: DockSeatProps | null) {
     uiEvents: uiEvent ? [uiEvent.kind] : [],
     uiSeq: uiEvent ? uiEvent.seq : undefined,
     running: facts.running,
-    active: place !== 'off',
   });
+  // 这一行只交给弹窗当字幕（dock 自己不画）。 空串（池子空）时弹窗回落到真话，
+  // 所以字幕永远不会没有内容。
   const line = lineId ? renderLine(t(lineId), vars) : null;
-  // 台词框的宽度固定，装不下的在里面滚 —— 否则每一拍换台词都会让整条状态栏
-  // （`.yhfFVG_dock` 是居中的 flex）重新居中，看起来就是"闪"。 详见 view/line-scroll.ts。
-  const scroll = useLineScroll<HTMLSpanElement>(line, DOCK_LINE_WIDTH_PX[lineWidth]);
 
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const buttonRef = React.useRef<HTMLButtonElement | null>(null);
@@ -203,40 +203,30 @@ export function DockPet(props: DockSeatProps | null) {
   }
   if (!Tooltip) buttonProps.title = status;
 
-  // ② the line: visible, tinted like the rest of the dock chrome, and hidden
-  // from assistive tech — the button already announces the truth, and a line
-  // that changes on a timer must never be a live region.
-  //
-  // 盒子是固定尺寸的（`--status-pet-line-w`，用户选的窄/中/宽）：短句留一点余量、
-  // 长句在里面滚动，但**宽度永远不变** —— 状态栏不会因为台词长短而左右抽动，也不会
-  // 越变越长去挤旁边的 dock 项。
-  //
-  // `key` 是给滚动用的：换一句（或改宽度、或量出来的时长变了）就重挂一次 run，
-  // 动画永远从左端、按**这一句最终**的时长跑，不会半路被改目标值。
-  const label = line
-    ? h('span', {
-        ref: scroll.boxRef,
-        className: 'status-pet-line ' + (place === 'left' ? 'left' : 'right'),
-        style: { '--status-pet-line-w': DOCK_LINE_WIDTH_PX[lineWidth] + 'px' },
-        'aria-hidden': 'true',
-      },
-        h('span', {
-          key: scroll.runKey,
-          ref: scroll.runRef,
-          className: 'status-pet-line-run' + (scroll.scrolling ? ' scrolling' : ''),
-          style: scroll.style || undefined,
-        }, line))
-    : null;
+  // ② the line: **not drawn here any more.**  It used to be a fixed-width box beside
+  // the pet with a 关闭/左侧/右侧 setting; the status bar is now animation only, and
+  // the line is read on the device (the popup caption, handed the same string below).
+  // It is still rendered with the REAL context and still hidden from assistive tech
+  // where it matters: the button already announces the truth through the one live
+  // region below, and a string that changes on a timer must never be a live region.
   const pet = h(PetCanvas, {
     source: ACTIVE_SOURCE,
     state: face,
-    zoom: LIVE_ZOOM,
+    zoom: residentZoom,
     scale: 1,
+    // 1:8（裁完是 1:6）是一次重采样，不是像素级缩放：这么小的画上最近邻只会碎成噪点。
+    smooth: residentBody,
     interactive: false,
     lead: true,
     onAction: setActionId,
   });
-  const button = h('button', buttonProps, ...(place === 'left' ? [label, pet] : [pet, label]));
+  // 20×20 的窗：盒子自己的尺寸是**显式**的（画布被绝对定位、不占流），露出来的是它
+  // 正中那 3/4；`.status-pet-resident>canvas` 负责把画布居中。
+  const windowBox = h('span', {
+    className: 'status-pet-resident',
+    style: { width: boxPx + 'px', height: boxPx + 'px' },
+  }, pet);
+  const button = h('button', buttonProps, windowBox);
 
   const anchor = h('span', { ref: rootRef, className: 'status-pet-anchor' },
     Tooltip ? h(Tooltip, { label: status, side: 'top', delayMs: 0, disabled: open }, button) : button,
@@ -259,8 +249,8 @@ export function DockPet(props: DockSeatProps | null) {
           // "在演什么" —— 不新开一条读动作的路径，屏上和 dock 说的永远是同一个动作。
           actionId,
           t,
-          // Petting in the popup pets the DOCK too, so the animation, the
-          // caption and the dock label all say the same thing at the same time.
+          // Petting in the popup pets the DOCK too, so the animation and the
+          // caption change in the same tick (the dock draws no text any more).
           onPet: () => react('petted'),
         }), document.body as unknown as Element)
       : null

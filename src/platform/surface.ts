@@ -66,12 +66,20 @@ export interface SurfaceOptions {
   onAction?: (actionId: string) => void;
 }
 
-/** The CSS attributes every pet canvas shares. */
+/** The CSS attributes every pet canvas shares.
+ *
+ *  `smooth` is the ONE exception to `pixelated`, and it exists for the Resident
+ *  layer: the status bar shows the whole character at 1:8 (RESIDENT_ZOOM), and
+ *  nearest-neighbour downscaling at that ratio throws away 63 of every 64 pixels
+ *  — the pet turns into scattered noise.  A smoothed 1:8 resample keeps the
+ *  silhouette readable.  Every other canvas draws at an integer up- or
+ *  down-scale where `pixelated` is exactly right. */
 export function canvasAttrs(
   pixelW: number,
   pixelH: number,
   cssW: number,
   cssH: number,
+  smooth?: boolean,
 ): Record<string, unknown> {
   return {
     width: pixelW,
@@ -80,7 +88,7 @@ export function canvasAttrs(
       display: 'block',
       width: cssW + 'px',
       height: cssH + 'px',
-      imageRendering: 'pixelated',
+      imageRendering: smooth ? 'auto' : 'pixelated',
       pointerEvents: 'none',
       userSelect: 'none',
     },

@@ -36,16 +36,6 @@ export const zh = {
   'tama.playing': '在演：{name}',
   'tama.playingNone': '此刻没有动作',
 
-  // ── 状态栏台词：宠物旁边说不说话，说在哪边，那个框多宽 ──
-  'settings.dockText': '状态栏台词',
-  'settings.dockText.off': '关闭',
-  'settings.dockText.left': '左侧',
-  'settings.dockText.right': '右侧',
-  'settings.dockLineWidth': '台词宽度',
-  'settings.dockLineWidth.narrow': '窄',
-  'settings.dockLineWidth.medium': '中',
-  'settings.dockLineWidth.wide': '宽',
-
   // ── 唯一的轴：这个页面只处理两样东西 ──
   'settings.view': '工作台视图',
   'settings.view.states': '状态',

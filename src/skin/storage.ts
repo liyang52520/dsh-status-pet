@@ -5,6 +5,15 @@
 //     "assignments": { … },         per-skin assignment diff (skin/overrides.ts)
 //     "care": { … } }               the popup pet's own tummy/mood (view/dock/care.ts)
 //
+// What the user owns is therefore: WHICH skin, WHICH of that skin's own actions each
+// state plays, and how well the pet itself is doing.  A document an older install
+// wrote may still carry `dockText` / `dockLineWidth` — the line's placement and box
+// width, two settings that no longer exist (the status bar is animation only and the
+// popup's caption is not configurable).  They are simply not part of `Stored` any
+// more: never read, never written — they just sit in the JSON untouched, because a
+// write merges a patch into the document instead of rebuilding it.  Harmless by
+// construction: nothing looks them up.
+//
 // That is ALL of it.  The artwork is authored data and is never stored: it ships
 // as its own lazily-loaded chunk.  What a user owns is WHICH of a skin's own
 // actions each state plays — a handful of ids — so the payload is a few hundred
@@ -31,12 +40,6 @@ export interface Stored {
   skin?: string;
   /** Per-skin assignment diff: `{ 'whale-chan': { tool: ['xie-daima'] } }`. */
   assignments?: Record<string, Record<string, string[]>>;
-  /** Where the dock shows the speech line: 'off' | 'left' | 'right'.
-   *  Absent means the default (see skin/display.ts). */
-  dockText?: string;
-  /** How wide the (fixed) dock line box is: 'narrow' | 'medium' | 'wide'.
-   *  Absent means the default (see skin/display.ts). */
-  dockLineWidth?: string;
   /** 弹窗里那只宠物的照顾数据（拓麻歌子机制）：等级 + 记下等级的那一刻。
    *  `{ full, fullAt, joy, joyAt }`，缺项 = 从没照顾过。 语义与清洗都在
    *  view/dock/care.ts —— 那边不 import 这边，靠结构对齐（skin 层不依赖 view 层）。 */

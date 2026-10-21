@@ -27,6 +27,15 @@
 // take straight back — the caption never changes, because the dock still owns
 // the line.
 //
+// And she **walks**: `behavior/roam.ts` decides where she is on the ground,
+// `platform/roam.ts` writes that as a transform, and while her legs are moving
+// the LCD plays one of her own walk actions instead of mirroring the dock
+// (exactly the deal feeding makes).  She is held in place — not re-centred —
+// while a reaction plays, while she eats, on the info page and while the dock
+// says she is asleep, so petting her in the middle of a walk stops her where
+// she stands and she carries on from there.  `prefers-reduced-motion` keeps her
+// in the middle: that is the one switch that turns the walk off entirely.
+//
 // Geometry: the screen is the fixed-width line box plus a bezel, so the panel
 // keeps the width it always had, and the pet inside shrinks (LCD_ZOOM) to make
 // room for the meter row, the info page and the keys.
@@ -37,12 +46,15 @@ import { POPUP_LINE_W } from '../../platform/theme.ts';
 import { bestSkin, onSkinChange } from '../../skin/session.ts';
 import { documentOf } from '../../skin/documents.ts';
 import { actionById } from '../../skin/library.ts';
+import { walkActionFor } from '../../skin/walk.ts';
 import { translatorOrFallback } from '../../labels/index.ts';
 import type { Translator } from '../../labels/index.ts';
 import type { SkinSource } from '../pet-canvas.ts';
 import { useReaction } from '../reaction.ts';
+import { useReducedMotion } from '../reduce-motion.ts';
 import { useLineScroll } from '../line-scroll.ts';
 import { PetCanvas } from '../pet-canvas.ts';
+import { startRoam } from '../../platform/roam.ts';
 import { CARE, eatActionFor, noteFed, notePetted, readCare } from './care.ts';
 
 /** Module-level so its identity is stable (see pet-canvas.ts). */
@@ -107,13 +119,16 @@ export function DockPopup(props: {
   // ── 换皮（或换分配）要重算两样东西：液晶的缩放，和"吃"该演哪个动作 ──
   // 订阅的是那一个 skin-changed 事件（同标签页写盘、跨标签页、artwork chunk 落地
   // 都走它），所以这里不会每帧重算，也不会在换皮后继续用旧皮肤的吃动作。
-  const [, setSkinRev] = React.useState(0);
+  const [skinRev, setSkinRev] = React.useState(0);
   React.useEffect(() => onSkinChange(() => setSkinRev((rev) => rev + 1)), []);
 
   const skin = bestSkin();
   // 全身脸按 1:4 → 32 CSS px 的画；没有全身脸的皮肤退回头像脸 1:1，画出来一样大。
   const lcdZoom = skin.face === 'body' ? LCD_ZOOM : 1;
   const eatId = eatActionFor(skin.name);
+  // 走路动作也来自她自己的库；没有迈腿动作的皮肤就不走（见 skin/walk.ts）。
+  // `skinRev` 是依赖：artwork chunk 落地时皮肤**名字**没变，但库从空变成了有。
+  const walkId = React.useMemo(() => walkActionFor(skin.name), [skin.name, skinRev]);
 
   // ── 仪表：按分钟动，所以不需要每帧算 ──
   const [now, setNow] = React.useState(() => Date.now());
@@ -135,6 +150,47 @@ export function DockPopup(props: {
     return () => clearTimeout(timer);
   }, [feedAt]);
   const feeding = feedAt !== null && eatId !== null;
+
+  // ── 走路：位置每帧由 platform/roam.ts 写进 transform，这里只管"什么时候允许走" ──
+  // 舞台和宠物是两层：舞台是量宽度的盒子，宠物那一层才是被位移的元素（它包着画布，
+  // 而画布的 style 归 platform/surface.ts 管 —— 别去和它抢 transform）。
+  const stageRef = React.useRef<HTMLDivElement | null>(null);
+  const roamRef = React.useRef<HTMLDivElement | null>(null);
+  const reduced = useReducedMotion();
+  // 「腿在动」由驱动的回调报告（翻转才回调，不是每帧）—— 它同时决定画布演谁。
+  const [walking, setWalking] = React.useState(false);
+
+  // 什么时候**允许**走：睡着的宠物不该在屏上巡逻；信息页上她已经藏起来了（位置还在
+  // 继续跑的话，翻回来她会出现在别处）；喂食和抚摸反应都要她站定。 这些全都只是
+  // **暂停**而不是重置 —— 驱动保留她此刻站的地方（见 platform/roam.ts）。
+  const roamActive = page === 'pet' && !feeding && !reaction
+    && walkId !== null && props.state !== 'sleep';
+  const roamHold = React.useRef(true);
+  const useIsoLayoutEffect = React.useLayoutEffect || React.useEffect;
+  // 布局 effect：必须在下面那个（被动）effect 启动驱动之前就把暂停状态写进去，否则
+  // 挂载的那一帧她会先走一步。
+  useIsoLayoutEffect(() => { roamHold.current = !roamActive; });
+
+  // 驱动只随（走路动作 id / 缩放）重建：暂停状态走上面的 ref，所以被摸一下不会把她
+  // 的位置推倒重来。 lcdZoom 变 = 画布的 CSS 尺寸变 = 可走范围变，所以它要重建。
+  React.useEffect(() => {
+    const element = roamRef.current;
+    if (!walkId || !element) return;
+    return startRoam({
+      element,
+      container: stageRef.current,
+      reduced,
+      hold: roamHold,
+      onWalking: setWalking,
+    });
+  }, [walkId, lcdZoom, reduced]);
+
+  // 走路的这几十秒里，液晶演她自己的走路动作，而不是镜像 dock —— 跑起来的人不会同时
+  // 在原地"待机呼吸"。 这和喂食是同一种交易：一段本地动画（这里是本地**位移**）结束
+  // 就把 take 交回给 dock，dock 仍然独占台词。
+  const walkSource: SkinSource | null = walking && roamActive && walkId
+    ? { kind: 'action', skin: skin.name, actionId: walkId, face: 'body' }
+    : null;
 
   const caption = props.line || props.status;
   // 字幕也是固定宽度 + 溢出滚动（和 dock 的台词同一套）：面板锚在宠物上，字幕每
@@ -190,21 +246,27 @@ export function DockPopup(props: {
     meter(t('tama.meter.joy'), meters.joy, t('tama.lonely'), meters.lonely)
   );
 
-  const stage = h('div', { className: 'status-pet-tama-stage' + (page === 'status' ? ' info' : '') },
+  const stage = h('div', {
+    ref: stageRef,
+    className: 'status-pet-tama-stage' + (page === 'status' ? ' info' : ''),
+  },
     // 宠物包一层：信息页翻开时只是把它**藏起来**（`visibility`），不卸载 —— 卸载会
     // 重绑 surface、把动画从头开始，回到宠物页还得等一拍才跟上 dock。
     h('div', { className: 'status-pet-tama-petwrap' + (page === 'status' ? ' hidden' : '') },
-      h(PetCanvas, {
-        source: feeding
-          ? { kind: 'action', skin: skin.name, actionId: eatId, face: 'body' } as SkinSource
-          : BEST_SOURCE,
-        state: props.state,
-        follow: !feeding,
-        reaction: (!feeding && reaction) || undefined,
-        zoom: lcdZoom,
-        interactive: false,
-        className: 'status-pet-tama-pet',
-      })),
+      // 再包一层给走路：位移写的 `transform` 归它独占，画布自己的 width/height 归
+      // surface 管，两层互不打架。
+      h('div', { ref: roamRef, className: 'status-pet-tama-roam' },
+        h(PetCanvas, {
+          source: feeding
+            ? { kind: 'action', skin: skin.name, actionId: eatId, face: 'body' } as SkinSource
+            : walkSource || BEST_SOURCE,
+          state: props.state,
+          follow: !feeding && !walkSource,
+          reaction: (!feeding && reaction) || undefined,
+          zoom: lcdZoom,
+          interactive: false,
+          className: 'status-pet-tama-pet',
+        }))),
     feeding ? h('span', { className: 'status-pet-tama-food', 'aria-hidden': 'true' }) : null,
     !feeding && reaction === 'petted'
       ? h('span', { className: 'status-pet-tama-hearts', 'aria-hidden': 'true' },
