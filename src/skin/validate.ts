@@ -1,9 +1,9 @@
 // The built-in artwork's invariant check.
 //
-// The artwork is AUTHORED (the 15.9 MB catalog produced by the one-shot pairing
+// The artwork is AUTHORED (the 15 MB catalog produced by a one-shot pairing
 // codemod), so a hand-edit to a built-in action needs a safety net.  This module
-// re-checks the paired document the way the renderer reads it — full-face rows,
-// legal palette indices, a required avatar face, an idle assignment that
+// re-checks the document the way the renderer reads it — full-face rows, legal
+// palette indices, a required drawing per frame, an idle assignment that
 // actually names an action — so a botched edit fails the suite instead of
 // failing in the popup.
 //
@@ -16,8 +16,8 @@
 // The nibble table is imported from `pixels.ts` so the charset and the colour
 // check are one pass, never two.
 
-import { FACE_NAMES, FACES } from './geometry.ts';
-import type { FaceName, FaceSpec } from './geometry.ts';
+import { FACE } from './geometry.ts';
+import type { FaceSpec } from './geometry.ts';
 import { STATE_NAMES } from '../behavior/vocabulary.ts';
 import type { Prop, Artwork, Drawing } from './model.ts';
 import { MAX_ACTIONS, MAX_FRAMES, MAX_SELECTION, MIN_FRAME_MS, MAX_FRAME_MS } from './model.ts';
@@ -93,7 +93,7 @@ function validateProp(prop: unknown, size: number, tag: string, maxIdx: number):
   return [];
 }
 
-/** One face at one of the two canonical face sizes. */
+/** One drawing at the canonical face size. */
 function validateDrawing(drawing: unknown, spec: FaceSpec, tag: string, maxIdx: number): string[] {
   if (!drawing || typeof drawing !== 'object') return [tag + ': not an object'];
   const errors = validateRows((drawing as Drawing).rows, spec.size, tag, maxIdx);
@@ -101,10 +101,13 @@ function validateDrawing(drawing: unknown, spec: FaceSpec, tag: string, maxIdx: 
   return errors;
 }
 
-// Offsets are authored in avatar units, so `FACES.avatar.maxOffset` is the one
-// ceiling — the body headroom is exactly 4× it, so a legal offset at 32 can
-// never push the 128 face out of its canvas either.
-const MAX_OFFSET = FACES.avatar.maxOffset;
+// A frame's `art` IS the drawing now: `rows` plus an optional `prop`, nothing
+// else.  The old `FrameArt` wrapper (`{ avatar, body? }`) is gone, so seeing one
+// of those keys again means a half-migrated catalog — that is an error, not a
+// shape we quietly tolerate.
+const DRAWING_KEYS = new Set(['rows', 'prop']);
+
+const MAX_OFFSET = FACE.maxOffset;
 
 function validateFrame(frame: unknown, tag: string, maxIdx: number): string[] {
   const errors: string[] = [];
@@ -121,25 +124,10 @@ function validateFrame(frame: unknown, tag: string, maxIdx: number): string[] {
   }
   const art = f.art;
   if (!art || typeof art !== 'object') return errors.concat([tag + ': art must be an object']);
-  const avatar = art.avatar;
-  if (!avatar || typeof avatar !== 'object') {
-    errors.push(tag + ': the avatar face is required');
-  } else {
-    errors.push(...validateDrawing(avatar, FACES.avatar, tag + ' avatar', maxIdx));
-  }
   for (const key of Object.keys(art)) {
-    if (key === 'avatar') continue;
-    if (!FACES[key as FaceName]) {
-      errors.push(tag + ': unknown face ' + key);
-      continue;
-    }
-    const drawing = art[key as FaceName];
-    if (!drawing || typeof drawing !== 'object') {
-      errors.push(tag + ' ' + key + ': not a face');
-      continue;
-    }
-    errors.push(...validateDrawing(drawing, FACES[key as FaceName], tag + ' ' + key, maxIdx));
+    if (!DRAWING_KEYS.has(key)) errors.push(tag + ': unknown key ' + key + ' in art (there is one face)');
   }
+  errors.push(...validateDrawing(art, FACE, tag + ' art', maxIdx));
   return errors;
 }
 

@@ -1,12 +1,10 @@
 // The filmstrip — a row of still frame thumbnails that SELECTS one.
 // Stepping through them is how an animation is read; each is a static
-// `FrameCanvas` at the on-screen THUMB_CSS size, exact for every face.
+// `FrameCanvas` at the on-screen THUMB_CSS size.
 
 import { React, h } from '../../platform/deps.ts';
-import type { FaceName } from '../../skin/geometry.ts';
-import type { Artwork, Drawing } from '../../skin/model.ts';
-import { faceFor } from '../../skin/face.ts';
-import type { Action, Frame } from '../../skin/model.ts';
+import type { Drawing } from '../../skin/model.ts';
+import type { Action } from '../../skin/model.ts';
 import { FrameCanvas } from './frame-canvas.ts';
 
 export const THUMB_CSS = 64;
@@ -14,7 +12,6 @@ export const THUMB_CSS = 64;
 function FrameThumb(props: {
   drawing: Drawing;
   palette: string[];
-  face: FaceName;
   index: number;
   active: boolean;
   label: string;
@@ -29,14 +26,12 @@ function FrameThumb(props: {
   }, h(FrameCanvas, {
     drawing: props.drawing,
     palette: props.palette,
-    face: props.face,
     css: THUMB_CSS,
   }));
 }
 
 export function Filmstrip(props: {
   action: Action;
-  face: FaceName;
   palette: string[];
   selectedIndex: number;
   onSelect: (index: number) => void;
@@ -46,9 +41,8 @@ export function Filmstrip(props: {
     props.action.frames.map((frame, i) =>
       h(FrameThumb, {
         key: i,
-        drawing: faceFor(frame, props.face),
+        drawing: frame.art,
         palette: props.palette,
-        face: props.face,
         index: i,
         active: i === props.selectedIndex,
         label: props.t('settings.frameN', { n: i + 1 }),

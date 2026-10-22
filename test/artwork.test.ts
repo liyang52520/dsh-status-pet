@@ -15,8 +15,7 @@ import { MAX_FRAMES, MAX_SELECTION, MIN_FRAME_MS, MAX_FRAME_MS } from '../src/sk
 import type { Action } from '../src/skin/model.ts';
 import { resolveSkin, resolveActionSkin, blankSkin } from '../src/skin/resolve.ts';
 import type { ResolvedState } from '../src/skin/resolve.ts';
-import { BODY_FACE, AVATAR_FACE, BODY_SCALE, FACES, RESIDENT_CROP } from '../src/skin/geometry.ts';
-import { faceFor } from '../src/skin/face.ts';
+import { FACE, RESIDENT_CROP } from '../src/skin/geometry.ts';
 
 test('the shipped catalog passes its own invariant check', () => {
   assert.ok(Object.keys(CATALOG).length > 0, 'the catalog is empty');
@@ -26,15 +25,15 @@ test('the shipped catalog passes its own invariant check', () => {
   }
 });
 
-/** One action's content extent on the BODY face, in CANVAS px: the union over its
+/** One action's content extent on the ONE face, in CANVAS px: the union over its
  *  frames of everything the renderer actually blits — the sprite AND its `prop`
  *  accent — with each frame's `dx`/`dy` applied.  It walks the renderer's own
- *  path (`faceFor` → the 4× avatar fallback for a body-less frame; the prop is
- *  blitted at `(prop.x, prop.y)` and clipped to the sprite bitmap, exactly as
- *  `platform/raster.ts` does) rather than re-deriving the layout, so the numbers
- *  below cannot drift from what is drawn.  null when the action draws nothing. */
+ *  path (`frame.art` IS the drawing now; the prop is blitted at `(prop.x, prop.y)`
+ *  and clipped to the sprite bitmap, exactly as `platform/raster.ts` does) rather
+ *  than re-deriving the layout, so the numbers below cannot drift from what is
+ *  drawn.  null when the action draws nothing. */
 function actionExtent(action: Action) {
-  const spec = FACES[BODY_FACE];
+  const spec = FACE;
   const size = spec.size;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
 
@@ -65,13 +64,13 @@ function actionExtent(action: Action) {
   };
 
   for (const frame of action.frames) {
-    const drawing = faceFor(frame, BODY_FACE);
+    const drawing = frame.art;
     const local = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     scan(drawing.rows, 0, 0, false, local);
     if (drawing.prop) scan(drawing.prop.rows, drawing.prop.x, drawing.prop.y, true, local);
     if (local.x1 < 0) continue;
-    const ox = spec.padX + (frame.dx || 0) * BODY_SCALE;
-    const oy = spec.baseY + (frame.dy || 0) * BODY_SCALE;
+    const ox = spec.padX + (frame.dx || 0);
+    const oy = spec.baseY + (frame.dy || 0);
     x0 = Math.min(x0, ox + local.x0);
     x1 = Math.max(x1, ox + local.x1);
     y0 = Math.min(y0, oy + local.y0);
@@ -88,7 +87,7 @@ test('the Resident window trims prop edges, and never becomes a butcher', () => 
   //   51/106 个动作的道具/特效被切，最狠 16 px（窗口的 1/6，约 3.3 CSS px）。
   // 哪天重新烘焙素材、把角色或道具铺得更开，这一条会先失败 —— 那时要么放宽
   // RESIDENT_CROP，要么承认会被切掉一大块，别让它悄悄发生。
-  const spec = FACES[BODY_FACE];
+  const spec = FACE;
   const center = spec.canvasW / 2;
   const half = (spec.canvasW * RESIDENT_CROP) / 2; // 3/5 → ±48
   let clipped = 0;
@@ -187,21 +186,19 @@ test('frames are within the authored limits', () => {
   }
 });
 
-test('resolution is total: every state of every skin renders at both faces', () => {
+test('resolution is total: every state of every skin renders', () => {
   for (const name of BUILTIN_SKINS) {
     const art = CATALOG[name];
-    for (const face of [AVATAR_FACE, BODY_FACE] as const) {
-      const skin = resolveSkin(art, name, face);
-      assert.ok(skin, `${name}/${face} did not resolve`);
-      for (const state of STATE_NAMES) {
-        const entry: ResolvedState | undefined = skin!.states[state];
-        assert.ok(entry && entry.animations.length > 0, `${name}/${face}: ${state} has nothing to play`);
-        for (const animation of entry.animations) {
-          assert.ok(animation.frames.length > 0, `${name}/${face}: an animation has no frames`);
-          for (const frame of animation.frames) {
-            assert.ok(frame.sprite, `${name}/${face}: a frame has no sprite`);
-            assert.ok(Number.isFinite(frame.ms) && frame.ms > 0, `${name}/${face}: a frame has no duration`);
-          }
+    const skin = resolveSkin(art, name);
+    assert.ok(skin, `${name} did not resolve`);
+    for (const state of STATE_NAMES) {
+      const entry: ResolvedState | undefined = skin!.states[state];
+      assert.ok(entry && entry.animations.length > 0, `${name}: ${state} has nothing to play`);
+      for (const animation of entry.animations) {
+        assert.ok(animation.frames.length > 0, `${name}: an animation has no frames`);
+        for (const frame of animation.frames) {
+          assert.ok(frame.sprite, `${name}: a frame has no sprite`);
+          assert.ok(Number.isFinite(frame.ms) && frame.ms > 0, `${name}: a frame has no duration`);
         }
       }
     }
@@ -210,14 +207,48 @@ test('resolution is total: every state of every skin renders at both faces', () 
 
 test('resolution is memoized by artwork identity', () => {
   const art = CATALOG[BUILTIN_SKINS[0]];
-  assert.equal(resolveSkin(art, 'x', AVATAR_FACE), resolveSkin(art, 'x', AVATAR_FACE));
+  assert.equal(resolveSkin(art, 'x'), resolveSkin(art, 'x'));
   const action = art.actions[0].id;
-  assert.equal(resolveActionSkin(art, 'x', AVATAR_FACE, action), resolveActionSkin(art, 'x', AVATAR_FACE, action));
-  assert.equal(resolveActionSkin(art, 'x', AVATAR_FACE, 'no-such-action'), null);
+  assert.equal(resolveActionSkin(art, 'x', action), resolveActionSkin(art, 'x', action));
+  assert.equal(resolveActionSkin(art, 'x', 'no-such-action'), null);
 });
 
 test('a blank skin is always renderable (what the dock shows before the chunk lands)', () => {
-  const blank = blankSkin('whatever', AVATAR_FACE);
+  const blank = blankSkin('whatever');
   for (const state of STATE_NAMES) assert.ok(blank.states[state].animations.length > 0);
   assert.equal(blank.name, 'whatever');
+});
+
+test('validateArtwork rejects a half-migrated frame whose art still carries a face key', () => {
+  // The 15 MB catalog is rewritten in place from `{ avatar, body? }` to a plain
+  // drawing.  A half-finished migration — the body moved to `art` but the old
+  // wrapper key left behind — must be an ERROR, not a shape the validator quietly
+  // tolerates: `Frame.art` is a `Drawing` now and `validate.ts` keeps a closed key
+  // set (`rows` / `prop`).  Built from a real frozen frame so the fixture cannot
+  // drift from the shipped shape.
+  const [name, art] = Object.entries(CATALOG)[0];
+  const action = art.actions[0];
+  const drawing = action.frames[0].art;
+  const rest = action.frames.slice(1);
+
+  for (const stale of ['avatar', 'body'] as const) {
+    const halfMigrated: unknown = {
+      ...art,
+      actions: [
+        {
+          ...action,
+          frames: [
+            { ...action.frames[0], art: { ...(drawing as unknown as Record<string, unknown>), [stale]: drawing } },
+            ...rest,
+          ],
+        },
+        ...art.actions.slice(1),
+      ],
+    };
+    const problems = validateArtwork(halfMigrated);
+    assert.ok(
+      problems.some((p) => p.includes('unknown key ' + stale + ' in art')),
+      `${name}: a frame re-carrying art.${stale} must be rejected; got: ${problems.join('; ') || '(no problems)'}`,
+    );
+  }
 });

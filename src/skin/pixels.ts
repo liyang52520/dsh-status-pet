@@ -7,8 +7,8 @@
 //
 // This module owns the whole codec (encode, read, parse, memoize, serialize) and
 // knows nothing about skins or states.  `validate.ts` reuses the same nibble
-// table so a pixel is decoded in exactly one way, and `face.ts` reuses
-// `blankRows` so "an empty face" has exactly one definition.
+// table so a pixel is decoded in exactly one way, and `resolve.ts` reuses
+// `blankRows` so "a blank canvas" has exactly one definition.
 
 import type { PixelSource, Prop, Sprite } from './model.ts';
 
@@ -40,7 +40,7 @@ for (let i = 0; i < 10; i++) NIBBLE[48 + i] = i;       // '0'-'9'
 for (let i = 0; i < 6; i++) NIBBLE[97 + i] = 10 + i;   // 'a'-'f'
 
 /** One empty face of `size × size` pixels.  The one definition of "nothing
- *  here" — used by `face.ts` for a face it cannot serve, and by validation. */
+ *  here" — used by `resolve.ts` for the blank skin, and by validation. */
 export function blankRows(size: number): string[] {
   return Array.from({ length: size }, () => TRANSPARENT.repeat(size));
 }
@@ -113,16 +113,4 @@ export function spriteToRows(sprite: Sprite): string[] {
     rows.push(row);
   }
   return rows;
-}
-
-/** Integer-upscale rows by `scale` — the body fallback, and the accents inside
- *  it. */
-export function upscaleRows(rows: string[], scale: number): string[] {
-  const out: string[] = [];
-  for (const row of rows) {
-    let wide = '';
-    for (let x = 0, n = rowPixels(row); x < n; x++) wide += pixelAt(row, x).repeat(scale);
-    for (let i = 0; i < scale; i++) out.push(wide);
-  }
-  return out;
 }

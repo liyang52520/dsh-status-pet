@@ -65,10 +65,8 @@ export interface ActionInfo {
   id: string;
   name: string;
   origin?: string;
-  /** How many frames this action's loop holds (both faces share it). */
+  /** How many frames this action's loop holds. */
   frames: number;
-  /** How many of those frames carry body artwork. */
-  bodyFrames: number;
   /** The states that play it. */
   usedBy: string[];
 }
@@ -83,7 +81,6 @@ export function library(art: Artwork): ActionInfo[] {
     name: action.name,
     origin: action.origin,
     frames: action.frames.length,
-    bodyFrames: action.frames.reduce((n, frame) => n + (frame.art.body ? 1 : 0), 0),
     usedBy: index.get(action.id) || NO_STATES,
   }));
 }

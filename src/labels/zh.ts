@@ -41,13 +41,6 @@ export const zh = {
   'settings.view.states': '状态',
   'settings.view.actions': '动作',
 
-  // ── 一个动作的两张脸：开关跟着它所改变的画面走，不挂在页面导航行上 ──
-  'settings.face': '形象',
-  'settings.face.avatar': '头像',
-  'settings.face.body': '全身',
-  'settings.face.avatarHint': '状态栏中显示的 32×32 头像',
-  'settings.face.bodyHint': '点击后在弹窗中显示的 128×128 全身',
-
   // ── 主列表 ──
   'settings.master.states': '状态',
   'settings.master.reactions': '反应',
@@ -63,8 +56,6 @@ export const zh = {
   'settings.region.frames': '帧（按顺序播放）',
   'settings.field.frames': '帧',
   'settings.frameN': '第 {n} 帧',
-  'settings.noBody': '仅头像',
-  'settings.emptyBody': '该动作暂无全身图，弹窗中将显示头像的 4 倍放大。',
 
   // ── 分配界面 ──
   'settings.region.library': '动作库',

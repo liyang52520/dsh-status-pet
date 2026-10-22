@@ -3,9 +3,9 @@
 //
 //   source   where the skin comes from, discriminately:
 //              {kind:'active'}     the dock's own skin
-//              {kind:'best'}       the popup — body when available
-//              {kind:'skin',name,face}   a named skin (cards, state header)
-//              {kind:'action',skin,actionId,face}  one action (thumbs, hover preview)
+//              {kind:'best'}       the popup — the same live skin
+//              {kind:'skin',name}        a named skin (cards, state header)
+//              {kind:'action',skin,actionId}  one action (thumbs, hover preview)
 //   state    the state or reaction to play (default: 'idle')
 //   reaction an owner-driven transient reaction (the popup feeds this)
 //   follow   mirror the dock's take and phase (the popup)
@@ -16,16 +16,16 @@
 //   smooth   the one canvas that is NOT `pixelated`: a very large downscale
 //            (the Resident layer's 1:8) is a resample, not a pixel-perfect
 //            scale — see platform/surface.ts's canvasAttrs.
-//   scale    canvas px per sprite px (default depends on face: avatar→4, body→1)
+//   scale    canvas px per sprite px (default 1 — there is one face, the whole
+//            character; the old 4× avatar default died with the avatar)
 //   interactive  when false the canvas is bare — no button, no tooltip, no
 //                click-to-pet — for cards and rows that sit inside their own
 //                clickable wrappers.
 
 import { React, h, Tooltip } from '../platform/deps.ts';
-import { AVATAR_FACE, FACES } from '../skin/geometry.ts';
-import type { FaceName } from '../skin/geometry.ts';
+import { FACE } from '../skin/geometry.ts';
 import type { ResolvedSkin } from '../skin/resolve.ts';
-import { activeSkin, bestSkin, skinFor, actionSkinFor, onSkinChange } from '../skin/session.ts';
+import { activeSkin, bestSkin, skinFor, actionSkinFor } from '../skin/session.ts';
 import { startSurface, canvasAttrs } from '../platform/surface.ts';
 import type { MutableRef } from '../platform/surface.ts';
 import { useReaction } from './reaction.ts';
@@ -38,8 +38,8 @@ import type { Translator } from '../labels/index.ts';
 export type SkinSource =
   | { kind: 'active' }
   | { kind: 'best' }
-  | { kind: 'skin'; name: string; face?: FaceName }
-  | { kind: 'action'; skin: string; actionId: string; face?: FaceName };
+  | { kind: 'skin'; name: string }
+  | { kind: 'action'; skin: string; actionId: string };
 
 /** The live read for one source.  A source whose kind and fields disagree resolves
  *  to `null`, which is a blank canvas with no error to show for it — so the mapping
@@ -50,14 +50,10 @@ export function resolveSource(source: SkinSource): () => ResolvedSkin | null {
       return () => activeSkin();
     case 'best':
       return () => bestSkin();
-    case 'skin': {
-      const face = source.face || AVATAR_FACE;
-      return () => skinFor(source.name, face);
-    }
-    case 'action': {
-      const face = source.face || AVATAR_FACE;
-      return () => actionSkinFor(source.skin, face, source.actionId);
-    }
+    case 'skin':
+      return () => skinFor(source.name);
+    case 'action':
+      return () => actionSkinFor(source.skin, source.actionId);
   }
 }
 
@@ -70,9 +66,9 @@ export function resolveSource(source: SkinSource): () => ResolvedSkin | null {
 export function sourceKeyOf(source: SkinSource): string {
   switch (source.kind) {
     case 'action':
-      return 'a\u0000' + source.skin + '\u0000' + source.actionId + '\u0000' + (source.face || '');
+      return 'a\u0000' + source.skin + '\u0000' + source.actionId;
     case 'skin':
-      return 's\u0000' + source.name + '\u0000' + (source.face || '');
+      return 's\u0000' + source.name;
     default:
       return source.kind;
   }
@@ -111,23 +107,22 @@ export function PetCanvas(props: PetCanvasProps) {
   const { reaction, react } = useReaction();
   const outerReaction = props.reaction;
 
-  const faceRef = React.useRef('idle');
+  const stateRef = React.useRef('idle');
   React.useEffect(() => {
-    faceRef.current = outerReaction || reaction || pinnedState || 'idle';
+    stateRef.current = outerReaction || reaction || pinnedState || 'idle';
   }, [outerReaction, reaction, pinnedState]);
 
   const reducedRef = useReducedMotion();
 
-  // The surface's scale function: the old default is 4× for the avatar face
-  // (a 32px grid on an 80px canvas), 1× for the body face or a format-scaled
-  // override mapped through this prop.
+  // The surface's scale function: one face, the whole character, so the default
+  // is 1 canvas px per sprite px and a caller may still override it.
   //
   // Stable identity is load-bearing: the effect below re-binds on a scale change,
   // so a fresh closure per render would tear the surface down — and restart the
   // animation from frame 0 — every time the owner re-renders (which the dock now
   // does whenever a new speech line or a new action lands).
   const scaleFor = React.useCallback(
-    (skin: ResolvedSkin): number => props.scale ?? (skin.face === AVATAR_FACE ? 4 : 1),
+    (_skin: ResolvedSkin): number => props.scale ?? 1,
     [props.scale],
   );
 
@@ -158,7 +153,7 @@ export function PetCanvas(props: PetCanvasProps) {
     const roll = props.lead ? 'lead' as const : props.follow ? 'follow' as const : 'free' as const;
     return startSurface(canvas, {
       skin: skinFn,
-      state: faceRef,
+      state: stateRef,
       reduced: reducedRef,
       scale: scaleFor,
       zoom,
@@ -173,23 +168,12 @@ export function PetCanvas(props: PetCanvasProps) {
   function onClick() { react('petted'); }
 
   // The initial canvas size, before the surface has resolved anything.  It must be
-  // the SAME geometry the surface will pick (FACES), or React's width/height
-  // attributes and `prepare()` disagree and the first frames get cleared.
-  // `active` and `best` both mean "the live face", which is the body whenever the
-  // artwork carries one and the avatar otherwise (session.activeSkin) — so those
-  // two kinds must ASK for the resolved face instead of assuming the body.  A
-  // body-less skin that assumed the body would render its first frame with body
-  // geometry (160 px of backing) while the surface then re-plans it to the avatar
-  // (40 px), i.e. one frame at the wrong size.
-  const initFace: FaceName = source.kind === 'active'
-    ? activeSkin().face
-    : source.kind === 'best'
-      ? bestSkin().face
-      : (source.kind === 'skin' || source.kind === 'action') && source.face ? source.face : AVATAR_FACE;
-  const initScale = props.scale ?? (initFace === AVATAR_FACE ? 4 : 1);
-  const spec = FACES[initFace];
-  const pw = spec.canvasW * initScale;
-  const ph = spec.canvasH * initScale;
+  // the SAME geometry the surface will pick (FACE + the same scale), or React's
+  // width/height attributes and `prepare()` disagree and the first frames get
+  // cleared.  There is one face now, so there is nothing to ask the session about.
+  const initScale = props.scale ?? 1;
+  const pw = FACE.canvasW * initScale;
+  const ph = FACE.canvasH * initScale;
   const attr = canvasAttrs(pw, ph, pw * zoom, ph * zoom, props.smooth);
 
   if (!interactive) {

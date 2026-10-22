@@ -1,5 +1,5 @@
 // The dock pill (Resident layer): a button holding the live pet — the WHOLE
-// character (RESIDENT_ZOOM), not the avatar crop — plus its click popup.  The
+// character (RESIDENT_ZOOM) — plus its click popup.  The
 // status comes from the seat props through `usePetStatus` and `deriveState`; the
 // popup mechanism is the same anchored panel the host's "context used" meter uses.
 //
@@ -34,7 +34,7 @@ import type { PetFacts } from '../../behavior/facts.ts';
 import { renderLine, varsForFacts } from '../../behavior/context.ts';
 import { STATES } from '../../behavior/vocabulary.ts';
 import type { Tone } from '../../behavior/vocabulary.ts';
-import { BODY_FACE, FACES, LIVE_ZOOM, RESIDENT_ZOOM, residentCanvasZoom } from '../../skin/geometry.ts';
+import { FACE, RESIDENT_ZOOM, residentCanvasZoom } from '../../skin/geometry.ts';
 import { activeSkin } from '../../skin/session.ts';
 import { ACTION_TONES } from '../../skin/tones.ts';
 import { translatorOrFallback } from '../../labels/index.ts';
@@ -80,12 +80,10 @@ export function DockPet(props: DockSeatProps | null) {
   const { facts, toolName, events: factEvents, eventSeq } = usePetStatus(props);
   const state = deriveState(facts);
   const skin = activeSkin();
-  // 状态栏演**全身**：160 的全身脸按 1:8 缩 = 20 CSS px 的盒子，和从前那个头像裁切
-  // 按 1:2 缩出来的盒子一样大 —— 换了张脸，状态栏不长高（几何见 skin/geometry.ts）。
-  // 没有全身脸的皮肤退回头像脸，那就用工作台那一档 1:2：盒子同样是 20px。
-  const residentBody = skin.face === BODY_FACE;
-  const boxZoom = residentBody ? RESIDENT_ZOOM : LIVE_ZOOM;
-  const boxPx = FACES[skin.face].canvasW * boxZoom;
+  // 状态栏演**全身**：160 的画布按 1:8 缩 = 20 CSS px 的盒子，和从前那个头像裁切
+  // 按 1:2 缩出来的盒子一样大 —— 只有一张脸，状态栏不长高（几何见 skin/geometry.ts）。
+  const boxZoom = RESIDENT_ZOOM;
+  const boxPx = FACE.canvasW * boxZoom;
   // 盒子 20px 里只放**中间 3/5** 那扇窗（RESIDENT_CROP）：画布元素因此比盒子大
   // （33.33px），由盒子 `overflow:hidden` 裁掉多出来的部分。 代价是 51 个动作的道具/特效被切 ≤16 px，
   // 但她本人（±48 以内）一刀不切。
@@ -95,9 +93,9 @@ export function DockPet(props: DockSeatProps | null) {
   const { reaction, react } = useReaction();
   const [open, setOpen] = React.useState(false);
 
-  // The dock leads; the popup follows.  The face is the reaction while one is
+  // The dock leads; the popup follows.  The UI state is the reaction while one is
   // playing, else the derived state.  It governs the artwork AND the line.
-  const face = reaction || state;
+  const uiState = reaction || state;
 
   // The action she is playing right now → its tone.  Reported by the surface on
   // a roll (every few seconds), never per frame.
@@ -129,7 +127,7 @@ export function DockPet(props: DockSeatProps | null) {
   }, [open]);
 
   const lineId = useLine({
-    state: face,
+    state: uiState,
     key: lineKey(facts),
     tone,
     topic,
@@ -183,8 +181,8 @@ export function DockPet(props: DockSeatProps | null) {
   //     so a state change is announced once whether or not the popup is open (it
   //     used to be announced only while the popup happened to be open).  The
   //     rotating LINE never enters it.
-  const named = face === 'tool' && toolName;
-  const status = named ? t('toolNamed', { name: toolName }) : t(face);
+  const named = uiState === 'tool' && toolName;
+  const status = named ? t('toolNamed', { name: toolName }) : t(uiState);
   const pill = (STATES[state] && STATES[state].pill) || '';
 
   const buttonProps: Record<string, unknown> = {
@@ -210,11 +208,11 @@ export function DockPet(props: DockSeatProps | null) {
   // region below, and a string that changes on a timer must never be a live region.
   const pet = h(PetCanvas, {
     source: ACTIVE_SOURCE,
-    state: face,
+    state: uiState,
     zoom: residentZoom,
     scale: 1,
     // 1:8（裁完是 1:6）是一次重采样，不是像素级缩放：这么小的画上最近邻只会碎成噪点。
-    smooth: residentBody,
+    smooth: true,
     interactive: false,
     lead: true,
     onAction: setActionId,

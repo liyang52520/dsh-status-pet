@@ -6,7 +6,6 @@
 // Esc closes.
 
 import { React, h, useDismissOnOutsidePointer } from '../../platform/deps.ts';
-import type { FaceName } from '../../skin/geometry.ts';
 import type { ActionInfo } from '../../skin/library.ts';
 import { translatorOrFallback } from '../../labels/index.ts';
 import type { Translator } from '../../labels/index.ts';
@@ -19,7 +18,6 @@ export function ActionPicker(props: {
   t?: Translator;
   skin: string;
   library: ActionInfo[];
-  face: FaceName;
   value: string;
   onSelect: (id: string) => void;
 }) {
@@ -73,8 +71,7 @@ export function ActionPicker(props: {
 
   const readOut = (a: ActionInfo) =>
     t('settings.actionFrames', { n: a.frames })
-      + ' · ' + (a.usedBy.length ? t('settings.usedByN', { n: a.usedBy.length }) : t('settings.unusedAction'))
-      + (a.bodyFrames ? '' : ' · ' + t('settings.noBody'));
+      + ' · ' + (a.usedBy.length ? t('settings.usedByN', { n: a.usedBy.length }) : t('settings.unusedAction'));
 
   const rows = matches.map((a, i) => {
     const text = label(a);
@@ -89,7 +86,7 @@ export function ActionPicker(props: {
       onMouseEnter: () => setHi(i),
       onClick: () => pick(a.id),
     },
-      h(ActionThumb, { skin: props.skin, actionId: a.id, face: props.face }),
+      h(ActionThumb, { skin: props.skin, actionId: a.id }),
       h('span', { className: 'status-pet-row-text' },
         h('span', { className: 'status-pet-row-name' }, text),
         h('span', { className: 'status-pet-row-meta' }, readOut(a)))

@@ -4,7 +4,7 @@ Whale-chan (鲸鱼娘) — a tiny pixel-art whale maid — lives in the DSH conv
 composer dock (the status bar above the chat input).  **It shows what the agent is
 doing** — sleeping when nothing happens, working while a tool runs, bowing up when
 something needs your approval, sheepish when a turn fails.  The dock itself is
-**animation only** — the WHOLE character, no avatar crop and no text beside it — while
+**animation only** — the WHOLE character, one drawing per frame, no crop and no text beside it — while
 **she still talks**: a line is still written for the state she is in and rendered with the
 REAL context of what you are doing (`{file}`, `{cmd}`, `{pat}`, `{secs}`, …), and it is read
 on the click popup's screen (that caption is the only place a line is ever displayed, and
@@ -29,8 +29,8 @@ skin's own actions each state plays**.
 
 | Layer | Where | What lives here | Rendering |
 |---|---|---|---|
-| Resident | dock, far left | the pet itself — animation only, no line | the 128 px **body** face, backing 160×160, at `RESIDENT_ZOOM = 1/8` → **20 CSS px of box**, exactly the box the old avatar crop filled (`40 × LIVE_ZOOM`), so the status bar never changes size.  Inside that box it shows only the middle `RESIDENT_CROP = 3/5` of the canvas (a 33.33 px canvas clipped by a 20 px window, `overflow:hidden`) — **19.4 rather than 11.6 CSS px of character**.  `smooth`, not `pixelated`: 1:4.8 is a resample (surface.ts's `canvasAttrs`) |
-| Peek | the click popup — her little machine | the LCD: two care meters, the **full body** on a ground line, **the speech line** (the only place it is displayed), the info page, and three keys | the 128 px **body** face, backing 160×160, at `LCD_ZOOM` → **32 CSS px of art** (a skin without a body shows the avatar at 1:1, same 32 px) |
+| Resident | dock, far left | the pet itself — animation only, no line | the whole character — ONE 128 px drawing on a 160×160 backing, at `RESIDENT_ZOOM = 1/8` → **20 CSS px of box**, exactly the box the old 32 px avatar crop filled, so the status bar never changes size.  Inside that box it shows only the middle `RESIDENT_CROP = 3/5` of the canvas (a 33.33 px canvas clipped by a 20 px window, `overflow:hidden`) — **19.4 rather than 11.6 CSS px of character**.  `smooth`, not `pixelated`: 1:4.8 is a resample (surface.ts's `canvasAttrs`) |
+| Peek | the click popup — her little machine | the LCD: two care meters, the whole character on a ground line, **the speech line** (the only place it is displayed), the info page, and three keys | the same ONE 128 px drawing on a 160×160 backing, at `LCD_ZOOM` → **32 CSS px of art** |
 | Workshop | Settings → Status Pet | skin cards, ONE axis **状态** / **动作** (the two display settings are gone — see below) | 状态 header at `LIVE_ZOOM`; 动作 board at 1:1; every library row a PLAYING thumbnail at 1:1 |
 
 ---
@@ -42,12 +42,12 @@ skin's own actions each state plays**.
 | Package | `@local/dsh-status-pet` — client-plugin bundle, flat root |
 | Mount points | `conversation.composer.dock` (id `status-pet`, order **−1000**, far left); `settings.section` (order 30, after agent-presets) |
 | Rendering | Canvas 2D, **integer ratios only** |
-| Sprite model | One action = one animation with TWO faces — `art.avatar` (required) and `art.body` (optional, falls back to avatar at 4×), 1–8 frames. Frame `ms` / `dx` / `dy` are SINGLE SOURCE. A state holds a list of action ids (≤64); empty/absent = follow idle. The dock leads, the popup mirrors. **The two LIVE layers both draw the body face** (`activeSkin()` / `bestSkin()` are the same resolution now); the avatar crop survives only as artwork and as the Workshop's second view. |
+| Sprite model | One action = one animation with ONE drawing per frame — `art` (required) IS the whole 128 px character, 1–8 frames. Frame `ms` / `dx` / `dy` are SINGLE SOURCE (offsets are plain sprite px). A state holds a list of action ids (≤64); empty/absent = follow idle. The dock leads, the popup mirrors, and **both LIVE layers draw the same drawing** (`activeSkin()` / `bestSkin()` are the same resolution). |
 | Text model | TWO kinds of text, deliberately separate — the **status** (22 keys + `toolNamed`, tooltip + `aria-label`, derived from facts, never moved by artwork) and the **line** (~3,200 per locale across five layers: state pools with **sequences**, **bridges** per transition, **continuers** (murmurs), **events** (edge reactions) and **topics** (target continuity), rendered with live context variables). The dock OWNS the line and hands the same string to the popup — which is the only place it is displayed. |
 | Discourse model | `stepDiscourse` is a pure fold: recency window (shuffle-bag), bursts (`beat`), continuers that **do not break sequence memory**, event preemption on fact edges, topic edges that speak once per change, and tone choice biased by mood. Every beat speaks: there is no silent beat. Every rule is unit-tested against synthetic tables (`test/discourse.test.ts`) and the real tables are pinned too (`test/lines.test.ts`, `test/pools.test.ts`). |
 | State model | 22 states + 2 reactions, every one backed by a real signal: pending interaction kind (incl. `plan-review`), running tool calls (name→category, raw args, turn/step, start time, concurrency), assistant stream block kind (text/reasoning/tool-call). |
 | Dependencies | `react` + seeded `@deepseek-ai/dsh-client-ui-primitives` (guarded; native `title` fallback), both from the web shell |
-| Build | **tsdown**, two IIFE builds: `src/index.ts` → `client.js` (670 kB, gzip ≈159 kB), `src/artwork.ts` → `client.artwork.js` (15.6 MB, fetched on demand) |
+| Build | **tsdown**, two IIFE builds: `src/index.ts` → `client.js` (**662 kB**, gzip ≈155 kB), `src/artwork.ts` → `client.artwork.js` (**14.5 MB**, fetched on demand) |
 
 ---
 
@@ -76,13 +76,12 @@ src/
     lines/zh.ts        every line entry, zh — 3,192 (GENERATED header, but it IS the source)
     lines/en.ts        every line entry, en — 3,192
   skin/                                artwork model + wardrobe
-    geometry.ts        FACES (avatar 32 / body 128) + headroom + the zooms
-                       (LIVE_ZOOM 1/2 for the Workshop, LCD_ZOOM 1/4 for the popup,
-                       RESIDENT_ZOOM 1/8 for the status bar's full body) and
+    geometry.ts        FACE (the whole character, 128) + headroom + the zooms
+                       (LIVE_ZOOM 1/2 for the Workshop's previews, LCD_ZOOM 1/4
+                       for the popup, RESIDENT_ZOOM 1/8 for the status bar) and
                        RESIDENT_CROP 3/5 — the window the status bar looks through
     pixels.ts          two-char pixel codec (NIBBLE, parse, serialize, blanks)
     model.ts           Drawing / Frame / Action / Artwork + limits
-    face.ts            faceFor (body 4× fallback) / hasBody / offsetScale
     library.ts         action library reads + assignment mutations
     overrides.ts       user diff + sanitizer (applyDiff)
     storage.ts         schema 1 + read/write (memoized by raw text); `care`
@@ -90,14 +89,14 @@ src/
     registry.ts        built-in registry (the chunk installs here)
     documents.ts       documentOf / libraryOf (reads, memoized per store revision)
     resolve.ts         Artwork → ResolvedSkin (pure, identity-memoized)
-    session.ts         LIVE wardrobe: activeSkin (the one face both live layers
-                       draw) / bestSkin (the popup's alias for it), skinFor,
+    session.ts         LIVE wardrobe: activeSkin (the same resolved skin both live
+                       layers draw) / bestSkin (the popup's alias for it), skinFor,
                        chooseSkin, saveAssignments, installCatalog, onSkinChange
     walk.ts            walkActionFor(name) — 这套皮肤演走路用哪个动作（读 document，
                        挑不到退 null，弹窗于是不走）
     validate.ts        invariant check — no runtime caller; `test/artwork.test.ts`
                        runs it over every built-in
-    catalog.ts         built-in artwork (15 MB, frozen, hand-edited)
+    catalog.ts         built-in artwork (14 MB, frozen, hand-edited)
   player/                              pure playback policy
     rotation.ts        which animation, how long it is held
     timeline.ts        tick reducer: elapsed → frame (pure, unit-testable)
@@ -140,7 +139,7 @@ test/                                    the gate (node --test, no browser, no d
   discourse.test.ts  the engine: blank beats, window, LRU fallback, sequences, edges
   facts.test.ts      the 22-state truth table, priority, host shape guards
   artwork.test.ts    validateArtwork over the catalog, tones, resolution, registry
-  skin.test.ts       pixel codec, 4× face fallback, diff sanitizer, library, storage
+  skin.test.ts       pixel codec, geometry pins, diff sanitizer, library, storage
   player.test.ts     the pure tick reducer and the rotation policy
   scroll.test.ts     planScroll + the spec-equals-CSS pin
   care.test.ts       the popup pet's meters: decay, the sanitizer, the eating ids
@@ -217,22 +216,23 @@ Fixed at the far left; position is deliberately not configurable.
 
 ```
 Drawing   = { rows: string[]; prop?: { x, y, rows } }
-FrameArt  = { avatar: Drawing; body?: Drawing }
-Frame     = { ms?, dx?, dy?, art: FrameArt }
+Frame     = { ms?, dx?, dy?, art: Drawing }
 Action    = { id, name, origin?, frameMs, frames: Frame[] }
 Artwork   = { palette: string[], actions: Action[], states: StateTable }
 ```
 
-- `art.avatar` is **required** — the 32 px source crop every action must carry (it is no
-  longer drawn by either live layer, but it is the artwork's own anchor and the body-less
-  fallback derives the body FROM it).
-- `art.body` is **optional** — a missing body is derived at 4× from the avatar (`face.ts`).
-- Offsets are authored in avatar units; the body renders `dx × 4`, so one gesture is the same hop on both faces.
+- `art` is **required** and IS the whole character — one `Drawing` per frame, a 128 px face on
+  a 160 px backing store.  There is no second, smaller crop any more: the old 32 px `avatar`
+  half and its 4× fallback were deleted, from the code (`skin/face.ts`) and from all 424
+  frozen frames, because both live layers had always drawn the full body.
+- Offsets are plain sprite px on that one drawing — `dx`/`dy` (0 in the frozen catalog), no
+  avatar unit and no `× 4` scale.  `validateArtwork` rejects any key other than `rows`/`prop`
+  inside `art`, so a half-migrated catalog fails the gate instead of half-rendering.
 - Everything not a pixel is SINGLE SOURCE — frame count, `frameMs`, `ms`, `dx`/`dy` are shared.
 
 ### The catalog
 
-The built-in artwork is **baked and frozen**.  It was generated once from source gif material (now deleted), then paired into the canonical shape by a one-shot codemod (also deleted).  `src/skin/catalog.ts` is the source of truth, hand-edited; `test/artwork.test.ts` runs `skin/validate.ts` over every built-in, so a botched edit fails `pnpm test` instead of failing in the popup.  Every action carries `name` (human label) and `origin` (provenance string — the source gif it was baked from).
+The built-in artwork is **baked and frozen**.  It was generated once from source gif material (now deleted), then paired into the canonical shape by a one-shot codemod (also deleted); a later sweep dropped that codemod's 32 px `avatar` twin from every frame, leaving one drawing.  `src/skin/catalog.ts` is the source of truth, hand-edited; `test/artwork.test.ts` runs `skin/validate.ts` over every built-in, so a botched edit fails `pnpm test` instead of failing in the popup.  Every action carries `name` (human label) and `origin` (provenance string — the source gif it was baked from).
 
 ### Palette
 
@@ -243,16 +243,16 @@ Up to 255 colours + `transparent` at slot 0.  Two-character per pixel: `..` = tr
 ## The Workshop
 
 ```
-皮肤                    ← one card per built-in (live portrait at 2×)
+皮肤                    ← one card per built-in (live portrait at LIVE_ZOOM = 80 px)
 [状态 | 动作]            ← the only navigation
 
 状态   22 states + 2 reactions, and what each plays   (WRITES the assignment)
 动作   the whole library, one action at a time   (only LOOKS)
 ```
 
-**皮肤.**  `SkinCards` renders one card per `BUILTIN_SKINS`.  Selecting applies instantly: `chooseSkin(name)` persists and re-resolves ACTIVE.  The Workshop re-reads the document on every `onSkinChange`, not only when the name moves: the artwork chunk landing keeps the same skin NAME, so a `setSkin(equal)` would bail out and leave the panel empty — `page.ts` bumps a revision to make that change visible, and `assignment-list.ts` re-reads the same way.
+**皮肤.**  `SkinCards` renders one card per `BUILTIN_SKINS`.  Selecting applies instantly: `chooseSkin(name)` persists and re-resolves ACTIVE.  A skin has exactly ONE face now, so the old 形象 / avatar–body switch is gone, together with its seven label keys (`settings.face*`, `settings.noBody`, `settings.emptyBody`) and the two `.status-pet-face-switch` / `.status-pet-empty-body` CSS rules.  The Workshop re-reads the document on every `onSkinChange`, not only when the name moves: the artwork chunk landing keeps the same skin NAME, so a `setSkin(equal)` would bail out and leave the panel empty — `page.ts` bumps a revision to make that change visible, and `assignment-list.ts` re-reads the same way.
 
-**状态.**  Left column: 24 one-line rows — 22 states then the 2 reactions (name + read-out).  Right column: `StateAssignments` — a compact header (80 px live picture at the body face) that plays the chosen state, or the hovered row's action while a row is hovered (`headerSource`), then the library as a checkbox per action, with search + 全选 + 清空.  Display order is two groups (ticked first, then the rest), each in library order; stored order is pure library order so the rotation never shifts.  **One knob, `--status-pet-scroll-h`, on `.status-pet-columns`** (44 vh / 360 px; 38 vh / 300 px once the two columns stack): the right column's library reads it as its `max-height`, the left column's frame reads it as its **floor** (`min-height`) — 24 rows are far taller than the page wants to be, and two separately-written caps drift apart.  The left column's FRAME is a separate element, `align-self:stretch`, so the vertical divider runs the whole column: it is a frame, not the scroller.  The frame's scroller (`.status-pet-state-scroll`) is **absolutely positioned to the frame's edges** (`inset:0 14px 0 0`): that keeps the 24 rows out of the frame's intrinsic height (the row height comes from the right column, so the page never grows) and makes the scroller **fill the column** — its bottom edge IS the library's bottom edge, so no blank band is left under it.  It is deliberately taller than the library: the library has the avatar header above it, the state list has nothing.  Once the two columns stack, the frame is content-sized again and the scroller returns to normal flow with the knob as its `max-height`.
+**状态.**  Left column: 24 one-line rows — 22 states then the 2 reactions (name + read-out).  Right column: `StateAssignments` — a compact header (80 px live picture at `LIVE_ZOOM`) that plays the chosen state, or the hovered row's action while a row is hovered (`headerSource`), then the library as a checkbox per action, with search + 全选 + 清空.  Display order is two groups (ticked first, then the rest), each in library order; stored order is pure library order so the rotation never shifts.  **One knob, `--status-pet-scroll-h`, on `.status-pet-columns`** (44 vh / 360 px; 38 vh / 300 px once the two columns stack): the right column's library reads it as its `max-height`, the left column's frame reads it as its **floor** (`min-height`) — 24 rows are far taller than the page wants to be, and two separately-written caps drift apart.  The left column's FRAME is a separate element, `align-self:stretch`, so the vertical divider runs the whole column: it is a frame, not the scroller.  The frame's scroller (`.status-pet-state-scroll`) is **absolutely positioned to the frame's edges** (`inset:0 14px 0 0`): that keeps the 24 rows out of the frame's intrinsic height (the row height comes from the right column, so the page never grows) and makes the scroller **fill the column** — its bottom edge IS the library's bottom edge, so no blank band is left under it.  It is deliberately taller than the library: the library has the preview header above it, the state list has nothing.  Once the two columns stack, the frame is content-sized again and the scroller returns to normal flow with the knob as its `max-height`.
 
 **动作.**  A picker that searches and selects, a 1:1 pixel board beside the action's live preview (at `LIVE_ZOOM`), and a filmstrip.  Nothing writes — the artwork is authored.
 
@@ -266,7 +266,7 @@ LCD, three keys, and pages you can flip.
 ```
 LCD:  [饱食 ▓▓▓░░] [心情 ▓▓▓▓░]        ← the two meters, always on top
       ┌ 宠物页 ───────────────┐
-      │   鲸鱼娘 站在地面上      │        ← body face at LCD_ZOOM = 32 CSS px of art
+      │   鲸鱼娘 站在地面上      │        ← the whole character at LCD_ZOOM = 32 CSS px of art
       ├ 信息页（B）───────────┤
       │ 正在改文件…            │        ← props.status — the TRUTH
       │ 在演：写代码           │        ← the action the dock says is playing
@@ -335,8 +335,8 @@ the sanitizer, and pins the eating ids against the frozen catalog.
 **Geometry.**  The panel keeps the width it always had: the SCREEN *is* the fixed-width line
 box plus a 5 px bevel, and the keys stretch to the screen (`align-self:stretch`) — so
 `POPUP_LINE_W` is still the single number that decides how wide the anchored panel is.  What
-shrank is the pet: `LCD_ZOOM = 1/4` → **32 CSS px of art** on the body face, and a skin with
-no body shows the avatar at 1:1, i.e. the same 32 px.  Every overlay (info page, candy,
+shrank is the pet: `LCD_ZOOM = 1/4` → **32 CSS px of art** — the one drawing, on the one face.
+Every overlay (info page, candy,
 hearts) is absolutely positioned inside a **fixed-height stage**: the panel is anchored, so a
 page flip must not resize it.  Measured 146 × 133 CSS px, against the old 138 × 126 — now
 146 × 128, because the caption row went from the dock's old 16 px line-height to the meter
@@ -416,7 +416,7 @@ length is NOT a privacy measure and the code no longer pretends it is.
 
 **Pools are state-bound; actions only narrow.**  Never bind a line to an ACTION: one
 action can be ticked for several states, and `catalog.ts` action names are hard-coded
-Chinese in a 15 MB frozen chunk.  `skin/tones.ts` tags each of the 106 actions with one
+Chinese in a 14 MB frozen chunk.  `skin/tones.ts` tags each of the 106 actions with one
 of five tones, and the surface reports the action on a **roll** (not per frame) so the
 next draw prefers that tone.  A tone change does NOT re-draw — otherwise the text would
 flap with the animation.
@@ -494,15 +494,11 @@ say `GENERATED`:
 ### Geometry
 
 ```
-FACES = {
-  avatar: { size:32, canvasH:40, baseY:4, padX:4, maxOffset:4, canvasW:40 },
-  body:   { size:128, canvasH:160, baseY:16, padX:16, maxOffset:16, canvasW:160 },
-}
-LIVE_ZOOM     = 1/2   // the Workshop's avatar previews
-LCD_ZOOM      = 1/4   // the popup's LCD
+FACE = { size:128, canvasH:160, baseY:16, padX:16, maxOffset:16, canvasW:160 }
+LIVE_ZOOM     = 1/2   // the Workshop's live previews (160 → 80 CSS px)
+LCD_ZOOM      = 1/4   // the popup's LCD (32 CSS px of art)
 RESIDENT_ZOOM = 1/8   // the status bar's box (20 CSS px), canvas 1/4.8 after the crop
 RESIDENT_CROP = 3/5   // …and the status bar only looks through its middle 3/5
-BODY_SCALE = 4
 ```
 
 **Integer ratios only.**  Every layer renders into its full backing store and sets the CSS
@@ -512,8 +508,8 @@ shrinks, so `pixelated` stays crisp.  The one exception is the Resident layer's 
 a pixel-perfect scale: at that ratio nearest neighbour keeps 1 of every 23 pixels and the pet
 falls apart, so that canvas is drawn with `imageRendering: auto` (`canvasAttrs(..., smooth)`,
 asked for by `pill.ts` only).  The box is still exactly `160 × 1/8 = 20` CSS px — the same box
-the old `40 × 1/2` avatar crop filled — and `test/skin.test.ts` pins that equality, because the
-status bar must not change size because she changed faces.
+the old 32 px avatar crop filled — and `test/skin.test.ts` pins that equality, because the
+status bar must not change size when the artwork does.
 
 **The status bar looks through a 3/5 window, on purpose.**  A 160 px canvas is a 128 px face
 plus 16 px of offset headroom on each side, and **no frame in the frozen catalog uses `dx`/`dy`
@@ -532,7 +528,7 @@ lossy, and the gate fails if a re-bake ever makes it lossier than this.
 ### The player
 
 - **Pure reducer** (`player/timeline.ts`): `stepPlayback(state, input)` → the frame to draw.  State-change dwell, hold/re-roll, and lead/follow mirroring are all pure, unit-testable logic.
-- **`<PetCanvas>` reads the shared geometry** (`FACES` from `skin/geometry.ts`) instead of re-declaring it, so a canvas' backing store can never disagree with the surface's, and it re-binds when `interactive` flips (the element swaps between a bare `<canvas>` and a `<button><canvas>`).
+- **`<PetCanvas>` reads the shared geometry** (`FACE` from `skin/geometry.ts`) instead of re-declaring it, so a canvas' backing store can never disagree with the surface's, and it re-binds when `interactive` flips (the element swaps between a bare `<canvas>` and a `<button><canvas>`).
 - **Shared rAF ticker** (`platform/clock.ts`): many surfaces, one rAF.  Hidden tabs pause it.  The
   iteration order is a snapshot rebuilt only when the ticker SET changes, so the steady state allocates
   nothing per frame.  A ticker that registers DURING a frame does not arm a second rAF (`inFrame`
@@ -679,7 +675,7 @@ on a screen, not a screensaver.
 
 ## Testing
 
-`pnpm test` runs the whole gate — eleven files, 125 tests, all green in ~0.5 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
+`pnpm test` runs the whole gate — eleven files, 122 tests, all green in ~0.5 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
 
 ```bash
 pnpm typecheck   # tsc --noEmit (src AND test)
@@ -705,7 +701,7 @@ What it covers, in the order the old suite used to cost the most:
   coverage, no orphan action, resolution totality and memoization, the registry's
   refuse-to-half-install rule, and the Resident window's trim (measured over every frame:
   how many actions lose how many pixels — the status bar may trim prop fringe, never more);
-- **the wardrobe** (`skin.test.ts`): the pixel codec, the 4× body fallback, the assignment
+- **the wardrobe** (`skin.test.ts`): the pixel codec, the geometry pins, the assignment
   sanitizer, the library rules, storage identity and the refused-write path;
 - **the player and the line box** (`player.test.ts`, `scroll.test.ts`): the pure tick
   reducer, the rotation policy, and `planScroll`'s endpoint pinned to exactly what the CSS
@@ -746,7 +742,9 @@ pnpm build       # then refresh the DSH web GUI
 3. Send message: `think` → `reasoning` → `preparing` → a tool state (`shell` on a command,
    `read` on a file, `search` on grep, `write` on an edit) → `stream` → `done` → `sleep`.
    A stuck step past 45 s flips to `slow` on its own.
-4. Settings → skin cards, 状态/动作 axis, 状态 opens as two columns.  The header plays the selected state's rotation; hovering a row previews that action.  The 24-row state column **scrolls inside its own box** (it must not grow with its content): scroll it to the bottom, pick one of the 2 reactions, and the page itself must not have jumped; the vertical divider still reaches the bottom of the right column, **and the scroll box itself reaches it too** — no blank band under the state list while the library beside it runs to the bottom.
+4. Settings → skin cards, 状态/动作 axis, 状态 opens as two columns.  The 形象 face switch is
+   **gone** (a skin has one face), so the cards are followed by 状态/动作 directly.  The header
+   plays the selected state's rotation; hovering a row previews that action.  The 24-row state column **scrolls inside its own box** (it must not grow with its content): scroll it to the bottom, pick one of the 2 reactions, and the page itself must not have jumped; the vertical divider still reaches the bottom of the right column, **and the scroll box itself reaches it too** — no blank band under the state list while the library beside it runs to the bottom.
 5. 动作 view: picker, 1:1 board, live preview, filmstrip — nothing writes.
 6. Change assignment → dock and popup play it.  Reload → assignment persists.
 7. The status bar is **animation only**: no text beside the pet, ever — not while a tool

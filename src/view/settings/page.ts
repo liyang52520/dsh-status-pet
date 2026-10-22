@@ -11,8 +11,6 @@ import { translatorOrFallback } from '../../labels/index.ts';
 import type { Translator } from '../../labels/index.ts';
 import { libraryOf } from '../../skin/documents.ts';
 import type { ActionInfo } from '../../skin/library.ts';
-import { AVATAR_FACE } from '../../skin/geometry.ts';
-import type { FaceName } from '../../skin/geometry.ts';
 import { activeSkin, onSkinChange } from '../../skin/session.ts';
 import { SkinCards } from './skin-cards.ts';
 import { StateAssignments } from './assignment-list.ts';
@@ -31,7 +29,6 @@ export function SettingsPage(props: { t?: Translator } | null) {
 
   const [skin, setSkin] = React.useState(() => activeSkin().name);
   const [view, setView] = React.useState<WorkshopView>('states');
-  const [face, setFace] = React.useState<FaceName>(AVATAR_FACE);
   const [stateName, setStateName] = React.useState<string>('idle');
   const [actionId, setActionId] = React.useState<string | null>(null);
   const [rev, setRev] = React.useState(0);
@@ -118,8 +115,7 @@ export function SettingsPage(props: { t?: Translator } | null) {
           )
         : h(ActionViewer, {
             key: 'view:' + skin,
-            t, skin, face,
-            onFaceChange: setFace,
+            t, skin,
             actionId: selected ? selected.id : undefined,
             onActionChange: setActionId,
           })

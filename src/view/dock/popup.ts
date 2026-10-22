@@ -123,8 +123,8 @@ export function DockPopup(props: {
   React.useEffect(() => onSkinChange(() => setSkinRev((rev) => rev + 1)), []);
 
   const skin = bestSkin();
-  // 全身脸按 1:4 → 32 CSS px 的画；没有全身脸的皮肤退回头像脸 1:1，画出来一样大。
-  const lcdZoom = skin.face === 'body' ? LCD_ZOOM : 1;
+  // 全身那一张画按 1:4 → 32 CSS px 的画 —— 只有一张脸了，没有退路。
+  const lcdZoom = LCD_ZOOM;
   const eatId = eatActionFor(skin.name);
   // 走路动作也来自她自己的库；没有迈腿动作的皮肤就不走（见 skin/walk.ts）。
   // `skinRev` 是依赖：artwork chunk 落地时皮肤**名字**没变，但库从空变成了有。
@@ -189,7 +189,7 @@ export function DockPopup(props: {
   // 在原地"待机呼吸"。 这和喂食是同一种交易：一段本地动画（这里是本地**位移**）结束
   // 就把 take 交回给 dock，dock 仍然独占台词。
   const walkSource: SkinSource | null = walking && roamActive && walkId
-    ? { kind: 'action', skin: skin.name, actionId: walkId, face: 'body' }
+    ? { kind: 'action', skin: skin.name, actionId: walkId }
     : null;
 
   const caption = props.line || props.status;
@@ -258,7 +258,7 @@ export function DockPopup(props: {
       h('div', { ref: roamRef, className: 'status-pet-tama-roam' },
         h(PetCanvas, {
           source: feeding
-            ? { kind: 'action', skin: skin.name, actionId: eatId, face: 'body' } as SkinSource
+            ? { kind: 'action', skin: skin.name, actionId: eatId } as SkinSource
             : walkSource || BEST_SOURCE,
           state: props.state,
           follow: !feeding && !walkSource,

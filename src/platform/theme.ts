@@ -232,7 +232,6 @@ export const THEME = [
   '.status-pet-combo-list{display:flex;flex-direction:column;gap:1px;max-height:264px;overflow:auto;min-width:0;}',
   '.status-pet-studio{display:flex;flex-direction:column;gap:12px;margin:14px 0;container-type:inline-size;}',
   '.status-pet-canvas-card{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);padding:12px;display:flex;flex-direction:column;gap:12px;min-width:0;}',
-  '.status-pet-face-switch{display:flex;gap:4px;align-items:center;flex:1 1 100%;}',
   '.status-pet-action-row{flex:1 1 100%;display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;}',
   '.status-pet-action-row .status-pet-combo{flex:1 1 180px;min-width:0;}',
   '.status-pet-stage{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start;min-width:0;flex:1 1 100%;}',
@@ -241,13 +240,12 @@ export const THEME = [
   '.status-pet-board-wrap{position:relative;display:flex;width:min(100%,52vh,512px);aspect-ratio:1;}',
   // 画板只画两层：底下是**一张画布**（原分辨率、1:1 绘制，交给合成器 `pixelated`
   // 放大），上面是一层 CSS 网格（`::after`）。 以前这里是一格一个 div —— 一张
-  // 128×128 的脸就是 16384 个节点、每格一条内阴影，切到「全身」要一百毫秒才提交完，
-  // 整页卡住。 网格间距写成 `100% / n`，`n` 由 board.ts 内联给出（头像 32 / 全身
-  // 128），所以画板不管被 flex 拉成多大，网格永远是一根 1 CSS px 的网线。
+  // 128×128 的脸就是 16384 个节点、每格一条内阴影，整页卡住。 网格间距写成
+  // `100% / n`，`n` 由 board.ts 内联给出（128），所以画板不管被 flex 拉成多大，
+  // 网格永远是一根 1 CSS px 的网线。
   '.status-pet-grid{--status-pet-grid-n:32;position:relative;flex:1 1 auto;min-width:0;min-height:0;contain:layout style;}',
   '.status-pet-grid>canvas{position:absolute;inset:0;width:100%;height:100%;}',
   '.status-pet-grid::after{content:"";position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(to right,var(--dsw-alias-border-l2,rgba(127,127,127,.45)) 1px,transparent 1px),linear-gradient(to bottom,var(--dsw-alias-border-l2,rgba(127,127,127,.45)) 1px,transparent 1px);background-size:calc(100% / var(--status-pet-grid-n)) calc(100% / var(--status-pet-grid-n));}',
-  '.status-pet-empty-body{border:.5px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);padding:16px;width:min(100%,52vh,512px);box-sizing:border-box;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;text-align:center;font-size:12px;color:var(--dsw-alias-label-secondary);}',
   '.status-pet-filmstrip{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:2px 0;min-width:0;}',
   '.status-pet-frame-thumb{padding:2px;border:.5px solid var(--dsw-alias-border-l2);border-radius:6px;background:transparent;cursor:pointer;line-height:0;flex:none;}',
   '.status-pet-frame-thumb.active{border-color:var(--dsw-alias-state-business-primary);outline:1px solid var(--dsw-alias-state-business-primary);}',

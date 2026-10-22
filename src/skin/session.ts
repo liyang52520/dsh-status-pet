@@ -1,12 +1,9 @@
 // The LIVE wardrobe: the skin the dock and popup are showing right now, plus the
 // write path (the one change a user can make to a skin).
 //
-//   activeSkin()    the LIVE face — the body when the skin carries one, else
-//                   the avatar at 4×.  BOTH live layers (dock and popup) show
-//                   this one; they used to differ (the dock cropped the avatar)
-//                   until the Resident layer switched to the whole character.
+//   activeSkin()    the LIVE skin both live layers draw
 //   bestSkin()      the same value, under the Peek layer's name
-//   skinFor()       a named skin at one face, for cards and previews
+//   skinFor()       a named skin, for cards and previews
 //   actionSkinFor() one action as a whole skin, for the header's live preview
 //                   and every row thumbnail
 //   chooseSkin()    make one built-in the active skin
@@ -27,8 +24,6 @@ import { MAX_SELECTION } from './model.ts';
 import type { StateTable } from './model.ts';
 import type { AssignmentDiff } from './overrides.ts';
 import { documentOf, clearDocumentCache } from './documents.ts';
-import { AVATAR_FACE, BODY_FACE } from './geometry.ts';
-import type { FaceName } from './geometry.ts';
 import {
   artworkOf,
   DEFAULT_SKIN,
@@ -46,39 +41,38 @@ function storedSkinName(stored: Stored): string {
   return isBuiltin(stored.skin) ? stored.skin : DEFAULT_SKIN;
 }
 
-/** The default skin at one face — the last resort before a blank canvas. */
-function defaultSkin(face: FaceName): ResolvedSkin {
+/** The default skin — the last resort before a blank canvas. */
+function defaultSkin(): ResolvedSkin {
   const doc = documentOf(DEFAULT_SKIN);
   if (doc) {
-    const hit = resolveSkin(doc, DEFAULT_SKIN, face);
+    const hit = resolveSkin(doc, DEFAULT_SKIN);
     if (hit) return hit;
   }
-  return blankSkin(DEFAULT_SKIN, face);
+  return blankSkin(DEFAULT_SKIN);
 }
 
 /** The store → a rendered skin.  Falls back from the named skin to the default,
  *  then to a blank canvas — never to another skin's artwork. */
-function resolveFor(stored: Stored, name: string, face: FaceName): ResolvedSkin {
+function resolveFor(stored: Stored, name: string): ResolvedSkin {
   const doc = documentOf(name);
   if (doc) {
-    const hit = resolveSkin(doc, name, face);
+    const hit = resolveSkin(doc, name);
     if (hit) return hit;
   }
-  return name === DEFAULT_SKIN ? blankSkin(name, face) : defaultSkin(face);
+  return name === DEFAULT_SKIN ? blankSkin(name) : defaultSkin();
 }
 
 // ── the active skin ──
 
 let activeCache: { stored: Stored; skin: ResolvedSkin } | null = null;
 
-/** The LIVE face — what both live layers draw: the body when the skin carries
- *  one, else the avatar at 4× (`usableFace`, skin/face.ts).  Cached until the
- *  store object changes; subscribers are notified via `onSkinChange` whenever
- *  the stored document actually moves. */
+/** The LIVE skin — what both live layers draw.  Cached until the store object
+ *  changes; subscribers are notified via `onSkinChange` whenever the stored
+ *  document actually moves. */
 export function activeSkin(): ResolvedSkin {
   const stored = readStored();
   if (!activeCache || activeCache.stored !== stored) {
-    activeCache = { stored, skin: resolveFor(stored, storedSkinName(stored), BODY_FACE) };
+    activeCache = { stored, skin: resolveFor(stored, storedSkinName(stored)) };
   }
   return activeCache.skin;
 }
@@ -92,18 +86,18 @@ export function bestSkin(): ResolvedSkin {
 /** A named skin for a preview — the cards, the state header.  Returns `null`
  *  only when the name is not a built-in.  A known built-in whose chunk has not
  *  landed yet returns a blank skin (empty canvas) rather than crashing. */
-export function skinFor(name: string, face: FaceName = AVATAR_FACE): ResolvedSkin | null {
+export function skinFor(name: string): ResolvedSkin | null {
   if (!isBuiltin(name)) return null;
-  return resolveFor(readStored(), name, face);
+  return resolveFor(readStored(), name);
 }
 
 /** One action as a whole skin — the header's live preview of the hovered row,
- *  and every row thumbnail.  The action is resolved once per (document, face,
- *  id), so 106 rows cost the same resolution as one. */
-export function actionSkinFor(name: string, face: FaceName, actionId: string): ResolvedSkin | null {
+ *  and every row thumbnail.  The action is resolved once per (document, id), so
+ *  106 rows cost the same resolution as one. */
+export function actionSkinFor(name: string, actionId: string): ResolvedSkin | null {
   const doc = documentOf(name);
   if (!doc) return null;
-  return resolveActionSkin(doc, name, face, actionId);
+  return resolveActionSkin(doc, name, actionId);
 }
 
 // ── writes ──

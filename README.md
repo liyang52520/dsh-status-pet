@@ -4,7 +4,7 @@ A tiny pixel-art whale maid who lives in the DSH composer dock and shows you
 what your agent is doing — sleeping, thinking, running tools, waiting for your
 approval, or just being done.  Click her and a little **Tamagotchi** pops up: a
 green screen with two care meters, three keys (A 抚摸 / B 状态 / C 喂食) and the
-same full-body animation the dock is playing, scaled down to fit the screen.
+same animation the dock is playing, scaled down to fit the screen.
 
 ---
 
@@ -26,8 +26,8 @@ src/
                (sequences, bridges, murmurs, events, topics, mood), i18n context,
                the pool structure, tuning
   labels/      the two locales: ~3,200 speech lines each + the settings copy
-  skin/        artwork model + wardrobe: geometry, pixel codec, faces, library,
-               assignment diff, persistence, resolution, built-in catalog (15 MB)
+  skin/        artwork model + wardrobe: geometry, pixel codec, library,
+               assignment diff, persistence, resolution, built-in catalog (14 MB)
   player/      pure playback: rotation policy, tick reducer, lead/follow channel
   platform/    host adapters: clock (rAF), visibility, raster, bitmaps, theme
   view/        React: PetCanvas (the ONE playing element), dock (pill + the
@@ -42,7 +42,7 @@ One dependency direction: `behavior ← skin ← player ← platform ← view �
 ## Quick start
 
 ```bash
-pnpm build      # → client.js (≈648 kB, ≈150 kB gzip) + client.artwork.js (15.6 MB)
+pnpm build      # → client.js (662 kB, gzip ≈155 kB) + client.artwork.js (14.5 MB)
 pnpm typecheck  # tsc --noEmit
 pnpm test       # node --test over test/*.test.ts (no browser, no deps)
 pnpm check      # typecheck + test
@@ -71,7 +71,7 @@ and how the pet herself is doing.  (An older install's JSON may still carry `doc
 / `dockLineWidth` — the status-bar line's placement and width.  Those two settings were
 deleted when the status bar became animation-only; nothing reads them.)
 
-The artwork (15 MB of pixel data) is never stored — only a handful of action ids.
+The artwork (14 MB of pixel data) is never stored — only a handful of action ids.
 The diff is written against the authored assignment, so a state the user never
 touched keeps following the artwork.
 

@@ -4,32 +4,29 @@
 // the Workshop asks for eleven states plus up to 106 actions, so nothing here
 // does work twice for artwork that did not change:
 //
-//   * `resolveSkin`/`resolveActionSkin` are memoized by (ARTWORK OBJECT, name,
-//     face).  Artwork is immutable, so an unchanged document gives back the very
-//     same `ResolvedSkin` — the same state table, the same `Sprite` objects, and
+//   * `resolveSkin`/`resolveActionSkin` are memoized by (ARTWORK OBJECT, name).
+//     Artwork is immutable, so an unchanged document gives back the very same
+//     `ResolvedSkin` — the same state table, the same `Sprite` objects, and
 //     therefore the same pre-rendered bitmaps in the renderer's cache.
 //   * the per-state bodies stay LAZY (a canvas plays one state), and two states
 //     that play the same actions SHARE one object by identity — the memo key is
 //     the selection, not the state name.  An unassigned state IS the idle
 //     resolution.
-//   * a face is parsed through `spriteFor`, memoized per drawing object, and the
-//     4× body fallback per (frame, face), so re-resolving one face re-uses every
-//     other sprite.
+//   * a drawing is parsed through `spriteFor`, memoized per drawing object, so
+//     re-resolving one skin re-uses every sprite.
 //
 // Pure: no storage, no registry, no events.  `session.ts` is what makes it live.
 
 import { STATE_NAMES } from '../behavior/vocabulary.ts';
 import type { StateName } from '../behavior/vocabulary.ts';
-import { AVATAR_FACE, FACES } from './geometry.ts';
-import type { FaceName } from './geometry.ts';
+import { FACE } from './geometry.ts';
 import { DEFAULT_FRAME_MS } from './model.ts';
 import type { Action, Artwork, Sprite } from './model.ts';
-import { faceFor, offsetScale, usableFace } from './face.ts';
 import { actionById } from './library.ts';
 import { blankRows, spriteFor } from './pixels.ts';
 
 /** One frame, parsed and render-ready: its sprite plus the whole-frame offset
- *  ALREADY scaled for this face (the renderer draws at `padX + dx`). */
+ *  (the renderer draws at `padX + dx`). */
 export interface ResolvedFrame {
   ms: number;
   sprite: Sprite;
@@ -65,31 +62,27 @@ export interface ResolvedState {
   animations: ResolvedAnimation[];
 }
 
-/** Render-ready skin data for one face of one skin. */
+/** Render-ready skin data for one skin. */
 export interface ResolvedSkin {
   name: string;
   palette: string[];
   /** Every state name, pre-filled from idle where the artwork is silent. */
   states: Record<StateName, ResolvedState>;
-  /** The face this was actually resolved on — a body request falls back to the
-   *  avatar when the artwork carries no body. */
-  face: FaceName;
   canvasW: number;
   canvasH: number;
   baseY: number;
 }
 
-function animationOf(action: Action, face: FaceName): ResolvedAnimation {
-  const scale = offsetScale(face);
+function animationOf(action: Action): ResolvedAnimation {
   let totalMs = 0;
   const frames = action.frames.map((frame) => {
     const ms = frame.ms ?? action.frameMs;
     totalMs += ms;
     return {
       ms,
-      sprite: spriteFor(faceFor(frame, face)),
-      dx: (frame.dx || 0) * scale,
-      dy: (frame.dy || 0) * scale,
+      sprite: spriteFor(frame.art),
+      dx: frame.dx || 0,
+      dy: frame.dy || 0,
     };
   });
   return { id: action.id, frames, totalMs };
@@ -102,10 +95,10 @@ const BLANK_ACTION: Action = {
   id: '\u0000blank',
   name: '',
   frameMs: DEFAULT_FRAME_MS,
-  frames: [{ art: { avatar: { rows: blankRows(FACES.avatar.size) } } }],
+  frames: [{ art: { rows: blankRows(FACE.size) } }],
 };
 
-function stateAnimations(art: Artwork, face: FaceName): Record<StateName, ResolvedState> {
+function stateAnimations(art: Artwork): Record<StateName, ResolvedState> {
   const byId = new Map(art.actions.map((action) => [action.id, action]));
   const selection = (name: string): { actions: Action[]; key: string } | null => {
     const ids = art.states[name as StateName];
@@ -121,7 +114,7 @@ function stateAnimations(art: Artwork, face: FaceName): Record<StateName, Resolv
   const idleSource = own ? own.actions : [BLANK_ACTION];
   const memo = new Map<string, ResolvedState>();
   const resolve = (actions: Action[]): ResolvedState => ({
-    animations: actions.map((action) => animationOf(action, face)),
+    animations: actions.map(animationOf),
   });
   const lazily = (actions: Action[], key: string) => (): ResolvedState => {
     let hit = memo.get(key);
@@ -147,25 +140,23 @@ function stateAnimations(art: Artwork, face: FaceName): Record<StateName, Resolv
   return out;
 }
 
-function buildSkin(name: string, art: Artwork, face: FaceName): ResolvedSkin | null {
+function buildSkin(name: string, art: Artwork): ResolvedSkin | null {
   // Only a document with pixels and a playable idle can be rendered at all.
   if (!art.actions.length) return null;
   if (!Array.isArray(art.states.idle) || !art.states.idle.length) return null;
-  const spec = FACES[face];
   return {
     name,
     palette: art.palette.slice(),
-    states: stateAnimations(art, face),
-    face,
-    canvasW: spec.canvasW,
-    canvasH: spec.canvasH,
-    baseY: spec.baseY,
+    states: stateAnimations(art),
+    canvasW: FACE.canvasW,
+    canvasH: FACE.canvasH,
+    baseY: FACE.baseY,
   };
 }
 
-/** Resolution memo, keyed by the artwork OBJECT and then by (name, face).  Two
- *  entries can never describe the same artwork, and an entry can never outlive
- *  the document it was built from. */
+/** Resolution memo, keyed by the artwork OBJECT and then by name.  Two entries
+ *  can never describe the same artwork, and an entry can never outlive the
+ *  document it was built from. */
 const RESOLVED = new WeakMap<Artwork, Map<string, ResolvedSkin | null>>();
 
 function memoFor(art: Artwork): Map<string, ResolvedSkin | null> {
@@ -186,11 +177,9 @@ function memoized(art: Artwork, key: string, build: () => ResolvedSkin | null): 
   return value;
 }
 
-/** Resolve a whole document at one face.  A face the artwork cannot serve
- *  resolves on the avatar — never on another skin. */
-export function resolveSkin(art: Artwork, name: string, face: FaceName): ResolvedSkin | null {
-  const use = usableFace(art, face);
-  return memoized(art, name + '|' + use, () => buildSkin(name, art, use));
+/** Resolve a whole document. */
+export function resolveSkin(art: Artwork, name: string): ResolvedSkin | null {
+  return memoized(art, name, () => buildSkin(name, art));
 }
 
 /** Resolve ONE library action as a whole skin, so a preview can play any action
@@ -200,15 +189,12 @@ export function resolveSkin(art: Artwork, name: string, face: FaceName): Resolve
 export function resolveActionSkin(
   art: Artwork,
   name: string,
-  face: FaceName,
   actionId: string,
 ): ResolvedSkin | null {
-  const use = usableFace(art, face);
-  return memoized(art, 'action|' + name + '|' + use + '|' + actionId, () => {
+  return memoized(art, 'action|' + name + '|' + actionId, () => {
     const action = actionById(art, actionId);
     if (!action) return null;
-    const spec = FACES[use];
-    const state: ResolvedState = { animations: [animationOf(action, use)] };
+    const state: ResolvedState = { animations: [animationOf(action)] };
     const states = {} as Record<StateName, ResolvedState>;
     for (const stateName of STATE_NAMES) {
       Object.defineProperty(states, stateName, {
@@ -221,10 +207,9 @@ export function resolveActionSkin(
       name,
       palette: art.palette.slice(),
       states,
-      face: use,
-      canvasW: spec.canvasW,
-      canvasH: spec.canvasH,
-      baseY: spec.baseY,
+      canvasW: FACE.canvasW,
+      canvasH: FACE.canvasH,
+      baseY: FACE.baseY,
     };
   });
 }
@@ -235,20 +220,17 @@ export function resolveActionSkin(
 const BLANKS = new Map<string, ResolvedSkin>();
 const EMPTY_ARTWORK: Artwork = { palette: ['transparent'], actions: [], states: {} };
 
-export function blankSkin(name: string, face: FaceName = AVATAR_FACE): ResolvedSkin {
-  const key = name + '|' + face;
-  let hit = BLANKS.get(key);
+export function blankSkin(name: string): ResolvedSkin {
+  let hit = BLANKS.get(name);
   if (hit) return hit;
-  const spec = FACES[face];
   hit = {
     name,
     palette: ['transparent'],
-    states: stateAnimations(EMPTY_ARTWORK, face),
-    face,
-    canvasW: spec.canvasW,
-    canvasH: spec.canvasH,
-    baseY: spec.baseY,
+    states: stateAnimations(EMPTY_ARTWORK),
+    canvasW: FACE.canvasW,
+    canvasH: FACE.canvasH,
+    baseY: FACE.baseY,
   };
-  BLANKS.set(key, hit);
+  BLANKS.set(name, hit);
   return hit;
 }

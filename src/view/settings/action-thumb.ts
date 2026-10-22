@@ -6,13 +6,11 @@
 // cheap: 212 of these cost ~0.016 ms per rAF tick.
 
 import { h } from '../../platform/deps.ts';
-import { AVATAR_FACE } from '../../skin/geometry.ts';
-import type { FaceName } from '../../skin/geometry.ts';
 import { PetCanvas } from '../pet-canvas.ts';
 
-export function ActionThumb(props: { skin: string; actionId: string; face?: FaceName }) {
+export function ActionThumb(props: { skin: string; actionId: string }) {
   return h(PetCanvas, {
-    source: { kind: 'action', skin: props.skin, actionId: props.actionId, face: props.face ?? AVATAR_FACE },
+    source: { kind: 'action', skin: props.skin, actionId: props.actionId },
     scale: 1,
     interactive: false,
   });

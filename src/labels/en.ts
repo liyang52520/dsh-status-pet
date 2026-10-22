@@ -46,14 +46,6 @@ export const en = {
   'settings.view.states': 'States',
   'settings.view.actions': 'Actions',
 
-  // ── the two faces of an action: the switch lives WITH the picture it
-  // changes, never on the page's navigation row ──
-  'settings.face': 'Face',
-  'settings.face.avatar': 'Avatar',
-  'settings.face.body': 'Body',
-  'settings.face.avatarHint': 'The 32×32 face the composer dock draws',
-  'settings.face.bodyHint': 'The 128×128 face the click popup draws',
-
   // ── the master list ──
   'settings.master.states': 'States',
   'settings.master.reactions': 'Reactions',
@@ -69,8 +61,6 @@ export const en = {
   'settings.region.frames': 'Frames (played in order)',
   'settings.field.frames': 'Frames',
   'settings.frameN': 'Frame {n}',
-  'settings.noBody': 'avatar only',
-  'settings.emptyBody': 'No full-body face on this action — the popup shows the avatar at 4×.',
 
   // ── the assignment surface ──
   'settings.region.library': 'Actions',

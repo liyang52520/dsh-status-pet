@@ -8,7 +8,7 @@ import { PetCanvas } from './view/pet-canvas.ts';
 import { ActionViewer } from './view/settings/action-panel.ts';
 import { SkinCards } from './view/settings/skin-cards.ts';
 
-import { FACES, LIVE_ZOOM } from './skin/geometry.ts';
+import { FACE, LIVE_ZOOM } from './skin/geometry.ts';
 import { tickerCount } from './platform/clock.ts';
 import { DEFAULT_SKIN, BUILTIN_SKINS } from './skin/registry.ts';
 import { KEY, SCHEMA, CHANGE_EVENT, readStored, writeStored } from './skin/storage.ts';
@@ -80,7 +80,7 @@ export const skinTools = {
   // ── names and geometry ──
   DEFAULT_SKIN,
   BUILTIN_NAMES: BUILTIN_SKINS,
-  FACES,
+  FACE,
   LIVE_ZOOM,
   MAX_SELECTION,
   // ── storage ──

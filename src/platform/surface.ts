@@ -23,7 +23,7 @@
 //                   otherwise plays freely — that is the popup
 //   roll: 'free'   no coupling — cards, rows, the header preview
 
-import { FACES } from '../skin/geometry.ts';
+import { FACE } from '../skin/geometry.ts';
 import type { ResolvedSkin } from '../skin/resolve.ts';
 import { onSkinChange } from '../skin/session.ts';
 import { TUNING } from '../behavior/tuning.ts';
@@ -55,7 +55,7 @@ export interface SurfaceOptions {
    *  the loop. */
   state: MutableRef<string>;
   reduced: MutableRef<boolean>;
-  /** Canvas px per sprite pixel at this face.  Called when the skin changes. */
+  /** Canvas px per sprite pixel (one face now).  Called when the skin changes. */
   scale: (skin: ResolvedSkin) => number;
   /** CSS zoom on the element only; the backing store stays unscaled. */
   zoom?: number;
@@ -108,7 +108,7 @@ export function startSurface(
   ctx.imageSmoothingEnabled = false;
 
   const skinFn = opts.skin;
-  const faceRef = opts.state;
+  const stateRef = opts.state;
   const reducedRef = opts.reduced;
   const scaleFor = opts.scale;
   const zoom = opts.zoom || 1;
@@ -163,7 +163,7 @@ export function startSurface(
     reportedActionId = null;
     blanked = false;
     scale = scaleFor(skin);
-    const spec = FACES[skin.face];
+    const spec = FACE;
     specW = spec.canvasW;
     specH = spec.canvasH;
     baseY = spec.baseY;
@@ -194,7 +194,7 @@ export function startSurface(
       return;
     }
 
-    const currentState = faceRef.current;
+    const currentState = stateRef.current;
     const entry = active.states[currentState as import('../behavior/vocabulary.ts').StateName]
       || active.states.idle;
     const animations = entry.animations;

@@ -1,5 +1,5 @@
-// The wardrobe's pure core: the pixel codec, the 4× body fallback, the face
-// geometry, the assignment diff, the action library and the store document.
+// The wardrobe's pure core: the pixel codec, the single-face geometry, the
+// assignment diff, the action library and the store document.
 // No DOM, no React, no canvas — every module here is plain data in/out.
 
 import test from 'node:test';
@@ -16,20 +16,17 @@ import {
   TRANSPARENT,
 } from '../src/skin/pixels.ts';
 import {
-  BODY_SCALE, FACES, LCD_ZOOM, LIVE_ZOOM, RESIDENT_CROP, RESIDENT_ZOOM, residentCanvasZoom,
+  FACE, LCD_ZOOM, LIVE_ZOOM, RESIDENT_CROP, RESIDENT_ZOOM, residentCanvasZoom,
 } from '../src/skin/geometry.ts';
-import { faceFor, hasActionBody, hasBody, upscaleDrawing, usableFace } from '../src/skin/face.ts';
 import { applyDiff } from '../src/skin/overrides.ts';
 import { assign, setSelection, usageIndex, usedBy } from '../src/skin/library.ts';
 import { MAX_SELECTION } from '../src/skin/model.ts';
-import type { Action, Artwork, Drawing, Frame, StateTable } from '../src/skin/model.ts';
+import type { Action, Artwork, StateTable } from '../src/skin/model.ts';
 
 // ── fixtures ──
 
-function makeAction(id: string, opts: { avatar?: string; body?: string } = {}): Action {
-  const art: Frame['art'] = { avatar: { rows: [opts.avatar ?? '..'] } };
-  if (opts.body !== undefined) art.body = { rows: [opts.body] };
-  return { id, name: id, frameMs: 100, frames: [{ art }] };
+function makeAction(id: string, opts: { rows?: string } = {}): Action {
+  return { id, name: id, frameMs: 100, frames: [{ art: { rows: [opts.rows ?? '..'] } }] };
 }
 
 function actions(count: number): Action[] {
@@ -119,96 +116,30 @@ test('pixels: hexPixel / rowPixels / pixelAt / spriteToRows round-trip', () => {
   assert.deepEqual([...(sprite.prop?.px ?? [])], [0, 15]);
 });
 
-// ── face ──
-
-test('face: a frame with no art.body yields the avatar upscaled exactly 4×', () => {
-  const f: Frame = { art: { avatar: { rows: ['01..', '..ab'] } } };
-  assert.equal(BODY_SCALE, 4);
-
-  const body = faceFor(f, 'body');
-  assert.equal(body.rows.length, 8, '2 avatar rows × 4');
-  assert.equal(rowPixels(body.rows[0]), 8, '2 avatar pixels × 4');
-  // Each source row becomes 4 identical rows, each source pixel 4 identical ones.
-  assert.equal(body.rows[0], '01010101........');
-  assert.equal(body.rows[1], '01010101........');
-  assert.equal(body.rows[4], '........abababab');
-
-  // The avatar face is handed back by identity — no copy, no upscale.
-  assert.equal(faceFor(f, 'avatar'), f.art.avatar);
-  const headless = { art: {} } as unknown as Frame;
-  assert.equal(faceFor(headless, 'avatar').rows.length, FACES.avatar.size);
-  assert.deepEqual(faceFor(headless, 'avatar').rows, blankRows(FACES.avatar.size));
-});
-
-test('face: the derived body is memoized by (frame, face) identity', () => {
-  const f: Frame = { art: { avatar: { rows: ['01..'] } } };
-  assert.equal(faceFor(f, 'body'), faceFor(f, 'body'));
-
-  // A different frame object is a different key …
-  const other: Frame = { art: { avatar: { rows: ['01..'] } } };
-  assert.notEqual(faceFor(other, 'body'), faceFor(f, 'body'));
-  // … even though it derives the same pixels.
-  assert.deepEqual(faceFor(other, 'body'), faceFor(f, 'body'));
-
-  // An authored body is returned as-is, never derived.
-  const withBody: Frame = { art: { avatar: { rows: ['01..'] }, body: { rows: ['..ff'] } } };
-  assert.equal(faceFor(withBody, 'body'), withBody.art.body);
-});
-
-test('face: upscaleDrawing scales the accent too', () => {
-  const drawing: Drawing = { rows: ['01'], prop: { x: 2, y: 1, rows: ['0f'] } };
-  const big = upscaleDrawing(drawing);
-  assert.equal(big.rows[0], '01010101');
-  assert.equal(big.prop?.x, 8);
-  assert.equal(big.prop?.y, 4);
-  assert.equal(big.prop?.rows[0], '0f0f0f0f');
-});
-
-test('face: usableFace falls back to the avatar when the artwork carries no body', () => {
-  const headless = makeArtwork();
-  assert.equal(hasBody(headless), false);
-  assert.equal(usableFace(headless, 'body'), 'avatar');
-  assert.equal(usableFace(headless, 'avatar'), 'avatar');
-
-  const bodied = makeArtwork({ actions: [makeAction('a1', { body: '..' })] });
-  assert.equal(hasBody(bodied), true);
-  assert.equal(usableFace(bodied, 'body'), 'body');
-  assert.equal(usableFace(bodied, 'avatar'), 'avatar');
-
-  // One body frame anywhere in the action is enough.
-  const partial: Action = {
-    id: 'a1',
-    name: 'a1',
-    frameMs: 100,
-    frames: [{ art: { avatar: { rows: ['..'] } } }, { art: { avatar: { rows: ['..'] }, body: { rows: ['..'] } } }],
-  };
-  assert.equal(hasActionBody(partial), true);
-});
-
 // ── geometry ──
 
-test('geometry: every face keeps maxOffset === padX and the 4× body plan', () => {
-  assert.equal(FACES.avatar.maxOffset, FACES.avatar.padX);
-  assert.equal(FACES.body.maxOffset, FACES.body.padX);
-  assert.equal(FACES.body.size, FACES.avatar.size * 4);
-  assert.equal(BODY_SCALE, 4);
-  assert.equal(FACES.avatar.canvasW, FACES.avatar.size + FACES.avatar.padX * 2);
-  assert.equal(FACES.body.canvasW, FACES.body.size + FACES.body.padX * 2);
-  assert.equal(FACES.avatar.canvasH, FACES.avatar.size + FACES.avatar.baseY * 2);
-  assert.equal(FACES.body.canvasH, FACES.body.size + FACES.body.baseY * 2);
+test('geometry: the face keeps maxOffset === padX and the canvas is face + headroom on both axes', () => {
+  // ONE face now — the whole character.  The old 32 px avatar crop and the 4×
+  // body fallback are gone, so there is nothing left to compare against: the
+  // invariants below are the face's own.
+  assert.equal(FACE.size, 128);
+  assert.equal(FACE.maxOffset, FACE.padX);
+  assert.equal(FACE.canvasW, FACE.size + FACE.padX * 2);
+  assert.equal(FACE.canvasH, FACE.size + FACE.baseY * 2);
+  // The headroom is REAL on both axes (a frame's dx/dy needs somewhere to go)
+  // and the backing store is bigger than the face.
+  assert.ok(FACE.padX > 0 && FACE.baseY > 0, 'a face with no headroom cannot carry dx/dy');
+  assert.ok(FACE.canvasW > FACE.size && FACE.canvasH > FACE.size);
   assert.equal(LIVE_ZOOM, 1 / 2);
   assert.equal(LCD_ZOOM, 1 / 4);
   assert.equal(RESIDENT_ZOOM, 1 / 8);
 });
 
-test('geometry: the Resident layer shows the whole body in the box the avatar crop used', () => {
+test('geometry: the Resident layer shows the whole body in a box that never moves', () => {
   // 状态栏从"头像裁切"换成"全身"时，**盒子必须一模一样大** —— 状态栏是宿主的一行，
-  // 它因为她换了张脸而长高或变宽都是回归。
-  const bodyBox = FACES.body.canvasW * RESIDENT_ZOOM;
-  const avatarBox = FACES.avatar.canvasW * LIVE_ZOOM;
-  assert.equal(bodyBox, 20);
-  assert.equal(bodyBox, avatarBox);
-  assert.equal(FACES.body.size * RESIDENT_ZOOM, FACES.avatar.size * LIVE_ZOOM, '人一样高');
+  // 它因为她换了张脸而长高或变宽都是回归。 20 CSS px 就是那个不变的盒子。
+  const box = FACE.canvasW * RESIDENT_ZOOM;
+  assert.equal(box, 20);
   // 1:8 是一次重采样（所以那一层画布不开 pixelated）；液晶那层仍是整数比。
   assert.equal(Number.isInteger(1 / RESIDENT_ZOOM), true);
   assert.equal(Number.isInteger(1 / LCD_ZOOM), true);
@@ -216,24 +147,21 @@ test('geometry: the Resident layer shows the whole body in the box the avatar cr
 
 test('geometry: the Resident window is the middle RESIDENT_CROP of the canvas, in a box that never moves', () => {
   assert.equal(RESIDENT_CROP, 3 / 5);
-  for (const face of ['avatar', 'body'] as const) {
-    const boxZoom = face === 'body' ? RESIDENT_ZOOM : LIVE_ZOOM;
-    const spec = FACES[face];
-    const box = spec.canvasW * boxZoom;                    // the pill's box, unchanged
-    const canvas = spec.canvasW * residentCanvasZoom(boxZoom);  // the element inside it
-    assert.equal(box, 20, `${face}: the status bar's box must stay 20 CSS px`);
-    assert.ok(canvas > box, `${face}: the canvas must be BIGGER than the box — that is the zoom-in`);
-    // 窗口 = 画布的 RESIDENT_CROP = 盒子（多出来的部分正好被 overflow:hidden 裁掉）
-    assert.ok(Math.abs(canvas * RESIDENT_CROP - box) < 1e-9);
-    // 被裁掉的那一圈，在**素材像素**里有多少：
-    const trimmed = (spec.canvasW * (1 - RESIDENT_CROP)) / 2;
-    assert.ok(trimmed > spec.padX, `${face}: the trim must eat into the face, or there is no gain`);
-    assert.equal(trimmed, face === 'body' ? 32 : 8);
-  }
+  const box = FACE.canvasW * RESIDENT_ZOOM;                       // the pill's box, unchanged
+  const canvas = FACE.canvasW * residentCanvasZoom(RESIDENT_ZOOM); // the element inside it
+  assert.equal(box, 20, 'the status bar\'s box must stay 20 CSS px');
+  assert.ok(canvas > box, 'the canvas must be BIGGER than the box — that is the zoom-in');
+  // 窗口 = 画布的 RESIDENT_CROP = 盒子（多出来的部分正好被 overflow:hidden 裁掉）
+  assert.ok(Math.abs(canvas * RESIDENT_CROP - box) < 1e-9);
+  // 被裁掉的那一圈，在**素材像素**里有多少：32 px，必须吃得进 padX(16)，
+  // 否则裁的只是余量、角色一点没变大。
+  const trimmed = (FACE.canvasW * (1 - RESIDENT_CROP)) / 2;
+  assert.equal(trimmed, 32);
+  assert.ok(trimmed > FACE.padX, 'the trim must eat into the face, or there is no gain');
   // 画布上每一个像素在屏幕上占多少：裁了之后是没裁的 1/RESIDENT_CROP 倍 ——
   // 这就是这次改动的全部收益（角色 11.6 → 19.4 CSS px 高）。
-  const perPxPlain = 20 / FACES.body.canvasW;
-  const perPxCropped = 20 / (FACES.body.canvasW * RESIDENT_CROP);
+  const perPxPlain = 20 / FACE.canvasW;
+  const perPxCropped = 20 / (FACE.canvasW * RESIDENT_CROP);
   assert.ok(Math.abs(perPxCropped / perPxPlain - 1 / RESIDENT_CROP) < 1e-9);
   assert.equal((1 / RESIDENT_CROP).toFixed(2), '1.67');
 });

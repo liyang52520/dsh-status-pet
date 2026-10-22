@@ -4,12 +4,13 @@
 //   reference actions by `id`, so an action played by four states is still ONE
 //   definition and the pixels are stored once.
 //
-//   a FRAME carries what both faces share (its `ms` override and the whole-frame
-//   `dx`/`dy`, authored in avatar units) plus the pixels of each face.
+//   a FRAME carries its `ms` override, the whole-frame `dx`/`dy` (in sprite px)
+//   and the pixels it draws.  There is ONE drawing per frame — the whole
+//   character; the old 32 px avatar face and its 4× fallback are gone.
 //
-//   `art.avatar` is REQUIRED — the dock's face is the one every action must
-//   carry — while `art.body` is optional and falls back to the avatar at an
-//   exact 4× (skin/face.ts).
+//   `art` is REQUIRED and is a plain `Drawing`.  It used to be a `FrameArt`
+//   wrapper holding `{ avatar, body? }`; with a single face the wrapper had
+//   nothing left to wrap.
 //
 // Types and limits only: no parsing, no resolution, no DOM.
 
@@ -23,28 +24,22 @@ export interface Prop {
   rows: string[];
 }
 
-/** ONE face of one frame: a full square of two-character palette pixels, plus
- *  an optional accent. */
+/** ONE frame's picture: a full square of two-character palette pixels, plus an
+ *  optional accent. */
 export interface Drawing {
   rows: string[];
   prop?: Prop;
-}
-
-/** The two faces of one frame.  `avatar` is required; `body` is derived at 4×
- *  when an action does not carry it. */
-export interface FrameArt {
-  avatar: Drawing;
-  body?: Drawing;
 }
 
 /** One drawable frame of an action. */
 export interface Frame {
   /** Overrides the action's `frameMs` for this frame alone. */
   ms?: number;
-  /** Whole-frame offset, in AVATAR units (the body face renders `× 4`). */
+  /** Whole-frame offset, in sprite px. */
   dx?: number;
   dy?: number;
-  art: FrameArt;
+  /** The frame's picture — the whole character, never a crop. */
+  art: Drawing;
 }
 
 /** One entry in the artwork's action library. */

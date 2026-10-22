@@ -11,10 +11,10 @@
 //     the rotation.
 //
 // The ONE assignment covers the whole artwork — the dock and the popup play the
-// same action set — so this surface has no face switch.
+// same action set — there is one artwork for the whole plugin.
 
 import { React, h } from '../../platform/deps.ts';
-import { BODY_FACE, LIVE_ZOOM } from '../../skin/geometry.ts';
+import { LIVE_ZOOM } from '../../skin/geometry.ts';
 import { MAX_SELECTION } from '../../skin/model.ts';
 import type { Artwork } from '../../skin/model.ts';
 import type { StateName } from '../../behavior/vocabulary.ts';
@@ -34,8 +34,8 @@ const EMPTY_ARTWORK: Artwork = { palette: ['transparent'], actions: [], states: 
 /** What the header is showing.  Two questions, two sources:
  *
  *   * nothing hovered — the chosen state's own rotation, resolved from the
- *     named skin at its BODY face, so the picture and the list underneath it
- *     are the same wardrobe (`kind: 'skin'` is keyed by `name`);
+ *     named skin, so the picture and the list underneath it are the same
+ *     wardrobe (`kind: 'skin'` is keyed by `name`);
  *   * a row hovered — THAT action pinned alone (`kind: 'action'`), which is the
  *     only way to preview an action no state plays yet.
  *
@@ -44,8 +44,8 @@ const EMPTY_ARTWORK: Artwork = { palette: ['transparent'], actions: [], states: 
  *  between the hover read-out and the picture above it. */
 export function headerSource(skin: string, hover: string | null): SkinSource {
   return hover
-    ? { kind: 'action', skin, actionId: hover, face: BODY_FACE }
-    : { kind: 'skin', name: skin, face: BODY_FACE };
+    ? { kind: 'action', skin, actionId: hover }
+    : { kind: 'skin', name: skin };
 }
 
 export function StateAssignments(props: {
