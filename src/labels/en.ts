@@ -49,7 +49,6 @@ export const en = {
   // ── the master list ──
   'settings.master.states': 'States',
   'settings.master.reactions': 'Reactions',
-  'settings.previewing': 'Previewing {name}',
   'settings.comboPlaceholder': 'Search or pick an action…',
   'settings.comboEmpty': 'No action matches “{q}”.',
   'settings.actionFrames': '{n} frames',

@@ -4,8 +4,8 @@
 //   activeSkin()    the LIVE skin both live layers draw
 //   bestSkin()      the same value, under the Peek layer's name
 //   skinFor()       a named skin, for cards and previews
-//   actionSkinFor() one action as a whole skin, for the header's live preview
-//                   and every row thumbnail
+//   actionSkinFor() one action as a whole skin, for every library-row thumbnail
+//                   and the 动作 view's preview
 //   chooseSkin()    make one built-in the active skin
 //   saveAssign()    store the assignment diff for one skin
 //   installCatalog() the artwork chunk has landed — swap the registry in and
@@ -83,7 +83,7 @@ export function bestSkin(): ResolvedSkin {
   return activeSkin();
 }
 
-/** A named skin for a preview — the cards, the state header.  Returns `null`
+/** A named skin for a preview — the skin cards.  Returns `null`
  *  only when the name is not a built-in.  A known built-in whose chunk has not
  *  landed yet returns a blank skin (empty canvas) rather than crashing. */
 export function skinFor(name: string): ResolvedSkin | null {
@@ -91,8 +91,8 @@ export function skinFor(name: string): ResolvedSkin | null {
   return resolveFor(readStored(), name);
 }
 
-/** One action as a whole skin — the header's live preview of the hovered row,
- *  and every row thumbnail.  The action is resolved once per (document, id), so
+/** One action as a whole skin — every library-row thumbnail and the 动作 view's
+ *  preview.  The action is resolved once per (document, id), so
  *  106 rows cost the same resolution as one. */
 export function actionSkinFor(name: string, actionId: string): ResolvedSkin | null {
   const doc = documentOf(name);

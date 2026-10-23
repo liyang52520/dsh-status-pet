@@ -44,7 +44,6 @@ export const zh = {
   // ── 主列表 ──
   'settings.master.states': '状态',
   'settings.master.reactions': '反应',
-  'settings.previewing': '正在预览「{name}」',
   'settings.comboPlaceholder': '搜索或选择动作…',
   'settings.comboEmpty': '无匹配「{q}」的动作。',
   'settings.actionFrames': '{n} 帧',

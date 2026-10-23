@@ -1,11 +1,11 @@
-// <PetCanvas> — the ONE animated element.  The dock, the popup, the skin cards,
-// the row thumbnails and the header preview all render through it.
+// <PetCanvas> — the ONE animated element.  The dock, the popup, the skin cards
+// and the row thumbnails all render through it.
 //
 //   source   where the skin comes from, discriminately:
 //              {kind:'active'}     the dock's own skin
 //              {kind:'best'}       the popup — the same live skin
-//              {kind:'skin',name}        a named skin (cards, state header)
-//              {kind:'action',skin,actionId}  one action (thumbs, hover preview)
+//              {kind:'skin',name}        a named skin (the skin cards)
+//              {kind:'action',skin,actionId}  one action (thumbs, 动作 preview)
 //   state    the state or reaction to play (default: 'idle')
 //   reaction an owner-driven transient reaction (the popup feeds this)
 //   follow   mirror the dock's take and phase (the popup)

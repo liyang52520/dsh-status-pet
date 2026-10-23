@@ -12,9 +12,14 @@
 //
 // The ONE assignment covers the whole artwork — the dock and the popup play the
 // same action set — there is one artwork for the whole plugin.
+//
+// There used to be a header above the library — an 80 px live picture plus the
+// state's name and hint — but the state name and its read-out are already the
+// highlighted row in the left column, and every row of the library plays its own
+// action, so the header only pushed the list down.  It is gone; the library
+// starts at the top of the column.
 
 import { React, h } from '../../platform/deps.ts';
-import { LIVE_ZOOM } from '../../skin/geometry.ts';
 import { MAX_SELECTION } from '../../skin/model.ts';
 import type { Artwork } from '../../skin/model.ts';
 import type { StateName } from '../../behavior/vocabulary.ts';
@@ -23,30 +28,11 @@ import { documentOf } from '../../skin/documents.ts';
 import { saveAssignments, onSkinChange } from '../../skin/session.ts';
 import { translatorOrFallback } from '../../labels/index.ts';
 import type { Translator } from '../../labels/index.ts';
-import { PetCanvas } from '../pet-canvas.ts';
-import type { SkinSource } from '../pet-canvas.ts';
 import { ActionThumb } from './action-thumb.ts';
 import { clearConfirm } from './confirm.ts';
 import { field } from './field.ts';
 
 const EMPTY_ARTWORK: Artwork = { palette: ['transparent'], actions: [], states: {} };
-
-/** What the header is showing.  Two questions, two sources:
- *
- *   * nothing hovered — the chosen state's own rotation, resolved from the
- *     named skin, so the picture and the list underneath it are the same
- *     wardrobe (`kind: 'skin'` is keyed by `name`);
- *   * a row hovered — THAT action pinned alone (`kind: 'action'`), which is the
- *     only way to preview an action no state plays yet.
- *
- *  A source that names a field its kind does not carry resolves to `null`, and a
- *  null skin is a permanently blank canvas — so this mapping is the whole contract
- *  between the hover read-out and the picture above it. */
-export function headerSource(skin: string, hover: string | null): SkinSource {
-  return hover
-    ? { kind: 'action', skin, actionId: hover }
-    : { kind: 'skin', name: skin };
-}
 
 export function StateAssignments(props: {
   t?: Translator;
@@ -61,7 +47,6 @@ export function StateAssignments(props: {
   const [art, setArt] = React.useState<Artwork>(() => documentOf(skin) || EMPTY_ARTWORK);
   const artRef = React.useRef(art);
   const [query, setQuery] = React.useState('');
-  const [hover, setHover] = React.useState<string | null>(null);
   const [clearing, setClearing] = React.useState(false);
 
   // The artwork chunk can land AFTER this panel mounted (`documentOf` returns null
@@ -124,8 +109,6 @@ export function StateAssignments(props: {
     return h('label', {
       key: a.id,
       className: 'status-pet-library-row' + (on ? ' assigned' : ''),
-      onMouseEnter: () => setHover(a.id),
-      onMouseLeave: () => setHover((h) => (h === a.id ? null : h)),
     },
       h('input', {
         type: 'checkbox',
@@ -134,8 +117,6 @@ export function StateAssignments(props: {
         'aria-label': text + ' — ' + t('settings.playedHere'),
         title: t('settings.playedHere'),
         onChange: (e: { target: { checked: boolean } }) => toggle(a.id, e.target.checked),
-        onFocus: () => setHover(a.id),
-        onBlur: () => setHover((h) => (h === a.id ? null : h)),
       }),
       h(ActionThumb, { skin, actionId: a.id }),
       h('span', { className: 'status-pet-library-name' }, text),
@@ -147,21 +128,6 @@ export function StateAssignments(props: {
   }
 
   return h('div', { className: 'status-pet-edit' },
-
-    h('div', { className: 'status-pet-edit-head' },
-      h(PetCanvas, {
-        source: headerSource(skin, hover),
-        zoom: LIVE_ZOOM,
-        interactive: false,
-        state: hover || state,
-      }),
-      h('div', { className: 'status-pet-edit-text' },
-        h('span', { className: 'status-pet-edit-title' }, t(state)),
-        hover
-          ? h('span', { className: 'status-pet-hint' },
-              t('settings.previewing', { name: art.actions.find((a) => a.id === hover)?.name || hover }))
-          : h('span', { className: 'status-pet-hint' }, t('settings.hint.' + state)))
-    ),
 
     field('library', t('settings.region.library'), t('settings.libraryHint'),
       h('div', { className: 'status-pet-search-row' },

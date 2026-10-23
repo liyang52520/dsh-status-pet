@@ -4,8 +4,7 @@
 // Three rules keep the workspace cheap, and they are all about **not working**:
 //
 //   1. **Off-screen canvases are detached from the clock entirely.**  The
-//      Workshop mounts 200+ canvases at once (106 library rows, the header, the
-//      picker); almost none of them are in the viewport.  `watchVisibility`
+//      Workshop mounts 200+ canvases at once (106 library rows, the picker); almost none of them are in the viewport.  `watchVisibility`
 //      (platform/visibility.ts) attaches this surface to the shared rAF only
 //      while its canvas is inside the viewport plus a warm-up margin, so a
 //      hidden row costs nothing at all — not even a call.
@@ -21,7 +20,7 @@
 //                   so one or more followers can mirror it — that is the dock
 //   roll: 'follow' mirrors the published take when state and skin match,
 //                   otherwise plays freely — that is the popup
-//   roll: 'free'   no coupling — cards, rows, the header preview
+//   roll: 'free'   no coupling — cards, rows, the board
 
 import { FACE } from '../skin/geometry.ts';
 import type { ResolvedSkin } from '../skin/resolve.ts';

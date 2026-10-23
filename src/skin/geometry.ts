@@ -30,11 +30,12 @@ export interface FaceSpec {
 /** The one face: the whole character, 128 px, on a 160 px backing store. */
 export const FACE: FaceSpec = { size: 128, canvasH: 160, baseY: 16, padX: 16, maxOffset: 16, canvasW: 160 };
 
-/** Display zoom of the Workshop's live previews — the 状态 header and the 动作
- *  view's preview.  A pure 1:2 CSS downscale of the SAME rendered pixels (the
- *  sprite is never re-rendered smaller), so `image-rendering: pixelated`
- *  resolves every destination pixel to one source pixel: 160 → **80 CSS px**.
- *  The two live layers have zooms of their own (RESIDENT_ZOOM / LCD_ZOOM). */
+/** Display zoom of the Workshop's previews — the skin cards, the library rows'
+ *  playing thumbnails and the 动作 view's preview.  A pure 1:2 CSS downscale of
+ *  the SAME rendered pixels (the sprite is never re-rendered smaller), so
+ *  `image-rendering: pixelated` resolves every destination pixel to one source
+ *  pixel: 160 → **80 CSS px**.  The two live layers have zooms of their own
+ *  (RESIDENT_ZOOM / LCD_ZOOM). */
 export const LIVE_ZOOM = 1 / 2;
 
 /** 状态栏那只宠物的缩放。 160 的全身脸按 1:8 缩正好是 **20 CSS px 的画**
