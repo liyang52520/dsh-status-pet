@@ -46,6 +46,10 @@ export interface ResolvedAnimation {
    *  per frame, per surface).  Optional so a hand-built animation still works:
    *  `cycleMsOf` falls back to the sum. */
   totalMs?: number;
+  /** 每帧的**累计起点**：`starts[i]` = 第 i 帧开始播放时已过去的 ms，`starts[0] = 0`。
+   *  逐帧扫描定位本来就是 O(帧数)（≤8），但限期调度还得回答「**下一帧边界**离现在
+   *  多远」，那需要一个能直接读的边界表。 同样只算一次。 */
+  starts?: number[];
 }
 
 /** One animation's cycle length in ms. */
@@ -55,6 +59,21 @@ export function cycleMsOf(animation: ResolvedAnimation): number {
   for (let i = 0; i < animation.frames.length; i++) sum += animation.frames[i].ms;
   animation.totalMs = sum;
   return sum;
+}
+
+/** 帧起点表，按需补齐（手搭的动画也一样能用）。 */
+export function frameStartsOf(animation: ResolvedAnimation): number[] {
+  const cached = animation.starts;
+  if (cached && cached.length === animation.frames.length) return cached;
+  const starts = new Array<number>(animation.frames.length);
+  let at = 0;
+  for (let i = 0; i < animation.frames.length; i++) {
+    starts[i] = at;
+    at += animation.frames[i].ms;
+  }
+  animation.starts = starts;
+  if (animation.totalMs === undefined) animation.totalMs = at;
+  return starts;
 }
 
 /** One state's animations: what the player may roll between. */
@@ -75,17 +94,21 @@ export interface ResolvedSkin {
 
 function animationOf(action: Action): ResolvedAnimation {
   let totalMs = 0;
-  const frames = action.frames.map((frame) => {
+  const frames: ResolvedFrame[] = new Array(action.frames.length);
+  const starts: number[] = new Array(action.frames.length);
+  for (let i = 0; i < action.frames.length; i++) {
+    const frame = action.frames[i];
     const ms = frame.ms ?? action.frameMs;
+    starts[i] = totalMs;
     totalMs += ms;
-    return {
+    frames[i] = {
       ms,
       sprite: spriteFor(frame.art),
       dx: frame.dx || 0,
       dy: frame.dy || 0,
     };
-  });
-  return { id: action.id, frames, totalMs };
+  }
+  return { id: action.id, frames, totalMs, starts };
 }
 
 /** The animation a state plays when the artwork names nothing (and what the pen

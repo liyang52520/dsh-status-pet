@@ -2,9 +2,9 @@
 // cycles it is held before the player rolls the next one.
 //
 // A state carries 1–64 animations and the player used to re-roll one on EVERY
-// cycle.  A cycle is short (1.2–3.4 s), so a many-animation state — idle has
-// 61 — changed activity every couple of seconds, which read as frantic
-// switching.  An animation is therefore HELD for a minimum number of full plays
+// cycle.  A cycle is short (1.2–3.4 s), so a many-animation state — `idle` names
+// 25 actions in the frozen catalog — changed activity every couple of seconds,
+// which read as frantic switching.  An animation is therefore HELD for a minimum number of full plays
 // before the next roll, with up to `jitter` extra plays so the rhythm is not
 // metronomic.
 //

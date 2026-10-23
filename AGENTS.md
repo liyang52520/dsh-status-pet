@@ -47,7 +47,7 @@ skin's own actions each state plays**.
 | Discourse model | `stepDiscourse` is a pure fold: recency window (shuffle-bag), bursts (`beat`), continuers that **do not break sequence memory**, event preemption on fact edges, topic edges that speak once per change, and tone choice biased by mood. Every beat speaks: there is no silent beat. Every rule is unit-tested against synthetic tables (`test/discourse.test.ts`) and the real tables are pinned too (`test/lines.test.ts`, `test/pools.test.ts`). |
 | State model | 22 states + 2 reactions, every one backed by a real signal: pending interaction kind (incl. `plan-review`), running tool calls (name→category, raw args, turn/step, start time, concurrency), assistant stream block kind (text/reasoning/tool-call). |
 | Dependencies | `react` + seeded `@deepseek-ai/dsh-client-ui-primitives` (guarded; native `title` fallback), both from the web shell |
-| Build | **tsdown**, two IIFE builds: `src/index.ts` → `client.js` (**662 kB**, gzip ≈155 kB), `src/artwork.ts` → `client.artwork.js` (**14.5 MB**, fetched on demand) |
+| Build | **tsdown**, two IIFE builds: `src/index.ts` → `client.js` (**473 kB** minified, gzip ≈127 kB — it was 660 kB / 155 kB before the minifier was switched on for the code artifact), `src/artwork.ts` → `client.artwork.js` (**14.5 MB**, fetched on demand, deliberately NOT minified: it is pure data and minifying it buys nothing) |
 
 ---
 
@@ -99,19 +99,33 @@ src/
     catalog.ts         built-in artwork (14 MB, frozen, hand-edited)
   player/                              pure playback policy
     rotation.ts        which animation, how long it is held
-    timeline.ts        tick reducer: elapsed → frame (pure, unit-testable)
-    sync.ts            lead/follow channel
+    timeline.ts        tick reducer: elapsed → frame + **nextChangeMs** (when it
+                       next needs to be called); reuses a caller-owned result
+                       object, so a tick allocates nothing (pure, unit-testable)
+    scheduler.ts       **限期驱动的时钟本身**（纯）：ticker 报出「下次什么时候需要
+                       我」，只叫醒到期的那些；很近走 rAF，还早走 setTimer；
+                       maxSleepMs 是防漏唤醒的安全网。计时器全部注入，所以能在
+                       node 里用假时钟测（test/clock.test.ts）
+    sync.ts            lead/follow channel (the take is a reused object)
   platform/                            host adapter layer
     deps.ts            bare-specifier injection (react / primitives)
-    clock.ts           shared rAF + visibilitychange
+    clock.ts           `player/scheduler.ts` 的薄适配：performance / rAF /
+                       setTimeout / visibilitychange（隐藏即 suspend，可见即
+                       resume 并立刻补一帧）
     visibility.ts      ONE IntersectionObserver: off-screen canvases are not
                        even called (they detach from the clock)
-    raster.ts          sprite → canvas (ImageData / fallback)
-    bitmap.ts          pre-rendered sprite bitmaps
-    surface.ts         per-canvas driver (sizing, dirty-check, drawImage);
-                       canvasAttrs() owns the `smooth` exception
-    roam.ts            走路的驱动：共享 ticker 上把 roam 的 x 写成一个整数 px 的
-                       transform（同一像素不重写、量一次宽度、hold/reduced 暂停）
+    raster.ts          sprite → canvas (a reused ImageData / fallback)
+    bitmap.ts          pre-rendered sprite bitmaps, in a **byte-budgeted LRU**
+                       (BITMAP_BUDGET_BYTES = 8 MiB; rebuild ≈ 20 µs, so eviction
+                       is free) + bitmapStats() / resetBitmapCache()
+    surface.ts         per-canvas driver (sizing, dirty-check, **dirty-rectangle**
+                       clear, drawImage); owns the `smooth` exception and the
+                       deferred backing store (see Rendering)
+    roam.ts            走路的驱动：共享时钟上把 roam 的 x 写成一个整数 px 的
+                       transform（同一像素不重写、量一次宽度、hold/reduced 暂停并
+                       冻结在原地）。 它的到期时间就是走路的**节奏**本身：腿在动时
+                       贴帧（16ms），站着时精确睡到这段休息结束 —— 她站着不动的时间
+                       是**零**唤醒，`hold` 翻转由 `RoamHandle.wake()` 立刻通知
     theme.ts           stylesheet (inlined <style>)
   view/                                React components
     pet-canvas.ts      <PetCanvas> — the ONE playing element
@@ -147,7 +161,20 @@ test/                                    the gate (node --test, no browser, no d
   roam.test.ts       the walk: bounds under every random source, a real walk that
                      starts/turns/arrives, dt clamping, and the walk ids pinned
                      against the frozen catalog
+  clock.test.ts      the deadline clock + three-way parity (a 1 ms reference, the
+                     clock, the old every-vsync loop): same frames, same order
+  surface.test.ts    the per-canvas driver against a fake canvas that records
+                     PIXELS — the dirty rectangle is bit-identical to a full clear
+  bitmap.test.ts     the bitmap LRU: budget, LRU order, hits rebuild nothing
+  selection.test.ts  the store selectors stay primitive under streamed tokens
 ```
+
+`perf/` is the **measurement harness** (node only, never built, never writes into `src/`):
+`pnpm perf` runs `perf/schedule-bench.ts` against the real `player/` modules with an injected
+clock and canvas — wakeups / reducer calls / paints / allocations, old policy vs deadline
+policy side by side; `perf/memory-bench.ts` does the same for the catalog, the sprite parse and
+the bitmap budget; `perf/README.md` holds the baseline/after table and `perf/run-baseline.sh`
+re-runs the baseline from any git ref.
 
 `bench/` and `docs/` were **deleted deliberately** — they had no runtime effect (only
 `src/` is built) and they were the copy pipeline.  Three consequences, so nobody is
@@ -181,7 +208,7 @@ behavior  ←  skin  ←  player  ←  platform  ←  view  ←  entry
 
 ### How it loads
 
-1. The bundle loader fetches `client.js`.  The factory receives `require`, seeds `platform/deps.ts`, requests `./client.artwork.js` in the background, and returns `{ inject: ['slots','locale'], skinTools, apply }`.
+1. The bundle loader fetches `client.js`.  The factory receives `require`, seeds `platform/deps.ts`, arms `./client.artwork.js` to be requested **after the first paint** (`requestIdleCallback` with a timeout, a two-rAF fallback and a plain `setTimeout` underneath — the 14 MB chunk must not compete with the dock's first mount), and returns `{ inject: ['slots','locale'], skinTools, apply }`.
 2. Until the artwork chunk lands, the registry is empty and the pet draws a blank canvas.  The loader retries the chunk once and then warns on the console — a missing chunk degrades to a blank pet, never to a `.catch(() => {})` silence.
 3. When the chunk lands, `session.installCatalog` swaps the registry, re-resolves ACTIVE, and broadcasts — every canvas picks pixels up on the next rAF frame.
 
@@ -191,7 +218,7 @@ behavior  ←  skin  ←  player  ←  platform  ←  view  ←  entry
 |---|---|---|
 | `useSessionStatus` | the whole `pendingInteraction` instance (kind + `toolName`/`reason`/`questions`), `completionUnread` | lowest |
 | `useSession` | `running`, `pendingSubmissions`, `openState`, `lastAgentError`, `promptError` | low |
-| `useChat` | `legacy.runningCalls` (name, `argsRaw`, phase, turn/step, time, subCalls) and `legacy.partial.blocks` (last block kind) | forces Chat assembly |
+| `useChat` | `legacy.runningCalls` (the store's own sub-object) and the last `legacy.partial.blocks` **kind as a primitive** — not `legacy.partial` itself, whose identity changes on every streamed token | forces Chat assembly |
 
 **Selectors must return reference-stable values.**  `useChat` is a store subscription: a
 freshly built array per call re-renders forever.  So `seat.ts` selects the store's own
@@ -370,39 +397,31 @@ an `active: false` switch (关闭台词) that stopped drawing AND armed no timer
 that disappears when a status-bar setting changes is not a caption.  Petting in the popup
 calls back into the dock (`onPet`), so the animation and the caption still change together.
 
-**The caption box is FIXED width, and long lines scroll inside it.**  It was designed for
-the dock row (a centered flex — the host's `.yhfFVG_dock` is `justify-content:center` — so a
-box whose width followed its text re-centered the whole status bar on every beat), and the
-popup inherited it for the same reason: the panel is ANCHORED, so a caption that grew and
-shrank would breathe the whole device.  `view/line-scroll.ts` owns it: `planScroll` (pure:
-whether to scroll, how long one pass takes) plus `useLineScroll` (measure `run.scrollWidth`
-vs the box, then hand the run a duration).
-**Where it lands is NOT a JS number** — the keyframe ends at
-`translateX(min(0px, calc(var(--status-pet-line-w) - 100%)))`, i.e. "the text's right edge
-against the box's right edge", computed by the browser from the real layout.  That is
-deliberate: a JS-computed `--status-pet-shift` has to be maintained *during* the animation,
-and changing it does not re-aim the animation — it swaps the target value, which stalls the
-text mid-pass or jerks it after the fill (`forwards`) lands.  A layout expression cannot
-over- or under-shoot, however stale the measurement gets.
-The run's `key` is `text + geometry + measured duration`, so a new line (or a changed box
-or cadence) remounts it and the pass always starts at the left edge with its final speed;
-**one pass only** (`animation-iteration-count:1`, filled at the tail), because a line that
-is not changing must never replay itself.  No `ResizeObserver` / `fonts.ready` re-measure —
-that is exactly the "swap the target mid-animation" hazard.  `prefers-reduced-motion` never
-scrolls — it falls back to an ellipsis, still inside the same fixed box.  The popup's caption
-is the only user of that box now, and its size is **9 px / 11 px**, paired with the screen's own
-meter labels (`.status-pet-tama-meter-label`): the caption is one small line ON THE DEVICE, not
-the status bar's prose.  Change one of those two numbers and look at the other.
+**The caption box is FIXED width, and long lines scroll inside it.**  A box whose width
+followed its text would re-center the whole status bar on every beat (the dock row is a
+centered flex), and the popup inherited it because the panel is ANCHORED — it would breathe
+the whole device.  `view/line-scroll.ts` owns it: `planScroll` (pure: whether to scroll, how
+long one pass takes) plus `useLineScroll` (measure `run.scrollWidth` vs the box, hand the run a
+duration).  **Where it lands is NOT a JS number**: the keyframe ends at
+`translateX(min(0px, calc(var(--status-pet-line-w) - 100%)))` — "the text's right edge against
+the box's right edge" — computed by the browser from the real layout, because a JS-computed
+shift cannot be re-aimed mid-animation (changing it swaps the target value and stalls or jerks
+the pass).  The run's `key` is `text + geometry + measured duration`, so a new line remounts it
+and the pass starts at the left edge at its final speed; **one pass only** (filled at the tail),
+because a line that is not changing must never replay itself, and no `ResizeObserver` /
+`fonts.ready` re-measure — that is the "swap the target mid-animation" hazard.  Reduced motion
+falls back to an ellipsis inside the same fixed box.  The caption's size is **9 px / 11 px**,
+paired with the screen's own meter labels (`.status-pet-tama-meter-label`): it is one small line
+ON THE DEVICE.  Change one of those two numbers and look at the other.
 
-**How wide that box is is NOT a user setting.**  It used to be — 窄 / 中 / 宽, stored as
-`dockLineWidth`, next to a 关闭 / 左侧 / 右侧 placement (`dockText`, `skin/display.ts`).  Both
-settings existed only to place and size text in the STATUS BAR, so when the dock went
-animation-only they lost their subject and were deleted outright: the component
-(`view/settings/dock-text.ts`), the module (`skin/display.ts`), the two stored fields and the
-eight label keys.  The caption's box is now the constant `POPUP_LINE_W`
-(`theme.ts`, written onto `.status-pet-popup-title` as `--status-pet-line-w`) — never derived
-from the viewport, the text, or anything a user can move.  An old document that still carries
-`dockText` / `dockLineWidth` is simply not read; see §Storage.
+**How wide that box is is NOT a user setting.**  It used to be — 窄 / 中 / 宽
+(`dockLineWidth`) next to a 关闭 / 左侧 / 右侧 placement (`dockText`, `skin/display.ts`).  Both
+existed only to place and size text in the STATUS BAR, so when the dock went animation-only
+they were deleted outright (the component, the module, the two stored fields, eight label
+keys).  The box is now the constant `POPUP_LINE_W` (`theme.ts`, written onto
+`.status-pet-popup-title` as `--status-pet-line-w`), never derived from the viewport, the text
+or anything a user can move.  An old document that still carries `dockText` / `dockLineWidth`
+is simply not read; see §Storage.
 
 **Where the context comes from.**  `seat.ts` folds DSH's real signals into `PetFacts`
 (§Status sources above); `deriveState` names the WORK; `context.ts` turns a running
@@ -527,12 +546,11 @@ lossy, and the gate fails if a re-bake ever makes it lossier than this.
 
 ### The player
 
-- **Pure reducer** (`player/timeline.ts`): `stepPlayback(state, input)` → the frame to draw.  State-change dwell, hold/re-roll, and lead/follow mirroring are all pure, unit-testable logic.
+- **Pure reducer** (`player/timeline.ts`): `stepPlayback(state, input, out?)` → the frame to draw **plus `nextChangeMs`**: how long the picture is good for.  State-change dwell, hold/re-roll, and lead/follow mirroring are all pure, unit-testable logic.  `out` is a caller-owned result object, so a tick allocates nothing.
+  `nextChangeMs` is the **next cycle wrap**: the next frame boundary for a multi-frame animation, the cycle end for a one-frame one (or under reduced motion, where frame 0 is drawn but the rotation still rolls — and a roll *reports the action id*, which the dock turns into the line's tone, so it is not free to freeze).  It deliberately does NOT skip ahead through a hold: `advanceAnimation` only decrements `playsRemaining` when a cycle wrap is actually observed, so sleeping past the intermediate wraps stretches the hold ~2× — a real bug this design caught and rejected.
 - **`<PetCanvas>` reads the shared geometry** (`FACE` from `skin/geometry.ts`) instead of re-declaring it, so a canvas' backing store can never disagree with the surface's, and it re-binds when `interactive` flips (the element swaps between a bare `<canvas>` and a `<button><canvas>`).
-- **Shared rAF ticker** (`platform/clock.ts`): many surfaces, one rAF.  Hidden tabs pause it.  The
-  iteration order is a snapshot rebuilt only when the ticker SET changes, so the steady state allocates
-  nothing per frame.  A ticker that registers DURING a frame does not arm a second rAF (`inFrame`
-  guard).
+- **A deadline-driven clock, not a per-frame loop** (`player/scheduler.ts` + the thin `platform/clock.ts` adapter): every ticker answers *"when do you next need me?"* (`Infinity` = not until someone calls `wake()`), and only the tickers whose deadline has PASSED are called.  Deadline within a frame → `requestAnimationFrame` (vsync-aligned); further away → one `setTimeout`; `maxSleepMs = 1000` is a miss-the-wake net, not the rhythm.  A hidden tab arms nothing; becoming visible resumes and catches up in ONE tick (the reducer is time-based, so nothing is lost).
+  This is where the plugin goes from "60 wakeups a second, forever" to **one wakeup per real frame change** (measured over 24 states × 60 virtual seconds: 86376 → 3139, −96.4%), and to nothing at all while a canvas cannot draw.  A ticker that registers during a frame does not arm a second one; one that throws is reported once and parked.
 - **Visibility gate** (`platform/visibility.ts`): ONE `IntersectionObserver` for every pet canvas.  The
   Workshop mounts 200+ canvases (106 library rows, the picker, the skin card) and almost
   none are on screen; a canvas outside the viewport **detaches from the clock entirely** — not
@@ -543,16 +561,25 @@ lossy, and the gate fails if a re-bake ever makes it lossier than this.
   the change event (a write, the chunk landing, another tab) is the only thing that can move it, so
   the 110 `localStorage` reads *per rAF frame* the Workshop used to pay are gone.  (`readStored()`
   still runs on each React render of the dock/settings — it is an ordinary `getItem` on a small
-  string, and it is what makes a cross-tab write visible without an event.)  Then: canvas sizing,
-  a dirty check on sprite identity **and** the frame's `dx`/`dy` (two frames can share one `Drawing`
-  and still move), drawImage through the bitmap cache.  `getContext('2d')` is guarded here and in
-  `settings/frame-canvas.ts` — a host that refuses the context gets a blank canvas, not a throw.
+  string, and it is what makes a cross-tab write visible without an event.)  The resolved state table
+  is cached by state name too (the `states` record is built from getters — one Map lookup per tick per
+  canvas is not free).  Then: canvas sizing, a dirty check on sprite identity **and** the frame's
+  `dx`/`dy` (two frames can share one `Drawing` and still move), a **dirty-rectangle** `clearRect`
+  (the previous frame's rectangle and the new one's, not the whole 160×160 — the frozen catalog uses
+  no `dx`/`dy` and no `prop`, so the rectangle is exactly the bitmap), and one `drawImage`.
+  `getContext('2d')` is guarded here and in `settings/frame-canvas.ts` — a host that refuses the
+  context gets a blank canvas, not a throw.
+  The surface returns a disposable that is also a `wake()` — **the contract that makes the deadline
+  clock safe**: whoever changes an input (the state ref in `pet-canvas.ts`, the skin event, the roam
+  hold ref in `popup.ts`, a `ResizeObserver`) calls it, or the surface sleeps until its own next
+  frame was due.
 - **One reduced-motion query** (`view/reduce-motion.ts`): every canvas used to build its own
   `MediaQueryList` and listener for the same question; they now share one ref, and the shared query
   only latches once it really installed (a host without `matchMedia` never marks itself handled).
 - **The 1:1 pixel board is ONE canvas** + a CSS graticule (`.status-pet-grid::after`, pitch
   `100% / n`), not 16,384 `<div>`s — see the Workshop section.
-- **Take channel** (`player/sync.ts`): the dock publishes; the popup mirrors.  A stale leader (> 250 ms) is treated as absent.
+- **Take channel** (`player/sync.ts`): the dock publishes; the popup mirrors.  A stale leader (> 250 ms) is treated as absent, and a follower caps its own next wake at 200 ms so it notices within a frame.  The take is a module-level reused object — the follower consumes it synchronously, so nothing is allocated per tick.
+- **A preview canvas costs 1×1 until it paints.**  `canvasAttrs(..., deferBacking)` gives the Workshop's thumbnails a 1×1 backing store at mount (the CSS box is already final, so layout, visibility and `pixelated` are unchanged); `surface.prepare()` allocates the real 160×160 on the first tick that draws.  A settings page mounts 200+ canvases — at 100 KB each, ~20 MB reserved for rows nobody looked at.  The flag is fixed at MOUNT: `lead`/`follow` flip while feeding and walking, and a React `width` that followed it would re-allocate (clearing) the popup's canvas on every page flip.
 
 ---
 
@@ -639,7 +666,17 @@ on a screen, not a screensaver.
 
 ### Build
 
-`pnpm build` → tsdown (IIFE, two artifacts).  `pnpm dev` adds `--watch`.
+`pnpm build` → tsdown (IIFE, two artifacts; `client.js` is minified, the artwork chunk is
+not).  `pnpm dev` adds `--watch`.
+
+### Performance
+
+`pnpm perf` runs the harness in `perf/` (node, injected clock and canvas, the REAL `src/`
+modules).  It is the only honest way to argue about this plugin's cost, because the numbers
+that matter are invisible in a profiler on a fast machine: wakeups, reducer calls, real
+redraws, allocations, resident bitmap bytes.  Two rules for it: it never writes into `src/`,
+and any optimisation landing in `src/` is expected to show up in the table
+(`perf/README.md`, "baseline" vs "after").
 
 ### Edit cycle
 
@@ -675,12 +712,13 @@ on a screen, not a screensaver.
 
 ## Testing
 
-`pnpm test` runs the whole gate — eleven files, 122 tests, all green in ~0.5 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
+`pnpm test` runs the whole gate — fifteen files, 178 tests, all green in ~0.5 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
 
 ```bash
 pnpm typecheck   # tsc --noEmit (src AND test)
 pnpm test        # node --experimental-strip-types --test test/*.test.ts
 pnpm check       # both
+pnpm perf        # the measurement harness (perf/), not a gate
 pnpm build       # then refresh the DSH web GUI
 ```
 
@@ -715,10 +753,24 @@ What it covers, in the order the old suite used to cost the most:
   clock jump stops her in place instead of teleporting, and the walk ids are pinned against
   the frozen catalog.
 
-It is a gate on the *pure* layers.  A browser-only behaviour — the shared rAF, the
-visibility gate, the surface lifecycle — is argued in the code and has to be exercised by
-hand; if you touch it, add the assertion where it can run (the modules are structured so
-that most of it can).
+- **the deadline clock** (`clock.test.ts`): parity against a 1 ms reference and against the old
+  every-vsync loop (same frames, same order; never earlier than authored, never later than the
+  old loop), one wake per real frame change (60 s / 3750 vsyncs → ~400 wakes), `Infinity` does
+  not starve, only DUE tickers are called, `wake()` re-arms next frame, a hidden page arms
+  nothing, resuming catches up in ONE tick, a throwing ticker is parked, `NaN` is not a spin;
+- **the surface, in pixels** (`surface.test.ts`): the dirty rectangle is byte-identical to a
+  full clear (the test was mutation-checked: it FAILS if the clear is removed), a preview canvas
+  stays 1×1 until it paints, a blank skin never allocates, reduced motion paints frame 0;
+- **the bitmap budget** (`bitmap.test.ts`): the LRU honours its byte budget, touches update the
+  order, a hit does not rebuild, an evicted frame rebuilds identically;
+- **the store selectors** (`selection.test.ts`): 300 streamed tokens move nothing the dock
+  re-renders on, and `facts`/`tools` keep their identity while their inputs do not.
+
+It is a gate on the *pure* layers — and, since this round, on `platform/surface.ts` and the
+scheduler, because both were written as a pure core around an injected clock and canvas.  What
+is still browser-only is the *lifecycle*: the real `IntersectionObserver`, the real compositor,
+and whether the dock's row height or the Workshop's layout moved — argued in the code, exercised
+by hand.
 
 Verification is therefore **suite + build + manual**:
 

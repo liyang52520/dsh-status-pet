@@ -64,6 +64,42 @@ function canImageData(ctx: CanvasRenderingContext2D): boolean {
   return typeof ImageData === 'function' && typeof ctx.putImageData === 'function';
 }
 
+// ── the reusable pixel buffer ──
+//
+// `new ImageData(128, 128)` allocates a 64 KB buffer, and the ImageData path runs
+// once per bitmap BUILD — i.e. on every cache miss, which platform/bitmap.ts now
+// makes a routine event (an eviction rebuilds).  So the buffer is reused across
+// calls instead.
+//
+// The key is the WIDTH, not the size: the fill below indexes `out` linearly as
+// `row * w + col`, so the buffer's row stride must equal the sprite width.  The
+// height only ever grows and is never part of the key — stale rows past the
+// sprite are handled below.
+//
+// Measured over the frozen catalog: exactly one sprite size exists (128×128 for
+// every frame), so the shipped app allocates this once, ever.
+interface PixelBuffer {
+  img: ImageData;
+  out: Uint32Array;
+  /** The buffer's allocated height (>= every height it has served). */
+  h: number;
+}
+
+let pixelBuffer: PixelBuffer | null = null;
+
+function pixelData(w: number, h: number): PixelBuffer | null {
+  if (pixelBuffer && pixelBuffer.img.width === w && pixelBuffer.h >= h) return pixelBuffer;
+  try {
+    const img = new ImageData(w, h);
+    pixelBuffer = { img, out: new Uint32Array(img.data.buffer), h };
+    return pixelBuffer;
+  } catch {
+    // A degenerate size (0 px) or a host that refuses the allocation: the
+    // fillRect path below still draws the exact same pixels.
+    return null;
+  }
+}
+
 function blitFast(
   ctx: CanvasRenderingContext2D,
   px: Uint8Array, w: number, h: number,
@@ -71,14 +107,23 @@ function blitFast(
 ): boolean {
   if (!canImageData(ctx)) return false;
   const table = colourTable(palette);
-  const img = new ImageData(w, h);
-  const out = new Uint32Array(img.data.buffer);
-  for (let i = 0, n = w * h; i < n; i++) {
+  const buf = pixelData(w, h);
+  if (!buf) return false;
+  const { img, out } = buf;
+  // A reused buffer is NOT zero-filled the way a fresh ImageData is, and
+  // transparent pixels must stay transparent — so clear exactly the region this
+  // sprite covers before writing it.  (Same bytes out as before.)
+  const n = w * h;
+  out.fill(0, 0, n);
+  for (let i = 0; i < n; i++) {
     const idx = px[i];
     if (idx) out[i] = table[idx];
   }
   if (scale === 1) {
-    ctx.putImageData(img, dx, dy);
+    // Only the sprite's own rows may reach the destination canvas; a buffer that
+    // grew for an earlier, taller sprite carries stale rows past them.
+    if (buf.h === h) ctx.putImageData(img, dx, dy);
+    else ctx.putImageData(img, dx, dy, 0, 0, w, h);
     return true;
   }
   const tmp = scratchCtx(w, h);

@@ -18,7 +18,7 @@ const shared = {
   outDir: '.',
   clean: false, // outDir is the package root — never clean it
   dts: false, // private bundle, no type consumers
-  minify: false,
+  minify: true,
   sourcemap: false,
   target: 'es2019',
   hooks: {
@@ -33,6 +33,13 @@ const shared = {
 };
 
 export default defineConfig([
+  // The plugin's CODE: minified.  660 kB of mostly labels → the parse/compile a
+  // low-end machine pays before the dock can even mount.  Minifying shrinks the
+  // shipped bytes (~250 kB expected) and, measured, costs the build ~6 ms.
   { ...shared, name: 'client', entry: { client: 'src/index.ts' } },
-  { ...shared, name: 'artwork', entry: { 'client.artwork': 'src/artwork.ts' } },
+  // The artwork CHUNK: deliberately NOT minified.  It is 14 MB of pure data
+  // (`CATALOG`, a frozen object literal) already fetched on demand after the
+  // first paint — there are no identifiers worth shortening, the gzip'd transfer
+  // would not move, and running the minifier over 14 MB makes the build crawl.
+  { ...shared, name: 'artwork', entry: { 'client.artwork': 'src/artwork.ts' }, minify: false },
 ]);

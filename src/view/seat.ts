@@ -9,10 +9,21 @@
 //   1. **Selectors must return reference-stable values.**  `useChat` is a
 //      store subscription: returning a freshly built array every call would
 //      re-render forever.  So we select the store's own sub-objects (which the
-//      store already keeps identity-stable) or primitives, and derive the rest
-//      in plain code.
+//      store already keeps identity-stable) or **primitives**, and derive the
+//      rest in plain code.
 //   2. **Every read is guarded.**  These are not all documented APIs; a shape
 //      change must degrade to fewer states, never throw and never blank the pet.
+//
+// V4 (perf) hardened rule 1 and added a third: **derived values keep their
+// reference when their inputs did not move.**  Streaming is the case that pays
+// for it — the store notifies its subscribers for every token, so
+//   · `legacy.partial` is NEVER selected (its identity churns per token: only
+//     the last block's `kind` primitive is), and
+//   · `tools` / `pending` / `facts` are memoized by *input identity, then by
+//     content*, so a re-render that changes nothing downstream — a token
+//     landing in a text block — allocates no new array and no new facts object.
+//     The line engine's deps stay primitives, and now the dock does not even
+//     re-render for a token, which is one step earlier than deps can help.
 
 import { React } from '../platform/deps.ts';
 import { TUNING } from '../behavior/tuning.ts';
@@ -141,18 +152,179 @@ export function toRunningTools(rawCalls: unknown): RunningToolFact[] {
   return out;
 }
 
-/** `legacy.partial` 的最后一块 → 她正在产出什么。 */
-export function toStreamKind(partial: unknown): StreamKind | null {
+/** `legacy.partial` 的最后一个 block，或 null（形状不对 / 没有 block）。 */
+function lastBlock(partial: unknown): Record<string, unknown> | null {
   if (!partial || typeof partial !== 'object') return null;
   const blocks = (partial as Record<string, unknown>).blocks;
   if (!Array.isArray(blocks) || !blocks.length) return null;
   const last = blocks[blocks.length - 1];
   if (!last || typeof last !== 'object') return null;
-  const kind = str((last as Record<string, unknown>).kind);
-  if (kind === 'reasoning') return 'reasoning';
-  if (kind === 'text') return 'text';
-  if (kind === 'tool-call') return 'tool-call';
+  return last as Record<string, unknown>;
+}
+
+/** 最后一个 block 存在、但 `kind` **不是字符串**时的稳定记号。
+ *
+ *  老的 `toStreamKind` 把这种情况归一化成 `other`（而不是 null），而 `other` 与 null
+ *  在 `lineKey` 里不是同一个签名 —— 选择器要保住这个区分，所以"没有 block"（null）与
+ *  "有 block 但 kind 讲不通"必须是两个不同的原始值。 NUL 不可能是真的 kind 标识符，
+ *  拿它当记号既稳定又不会撞。 */
+const OTHER_KIND = '\u0000';
+
+/**
+ * `legacy.partial` 的最后一块**是什么 kind** —— 原始字符串。
+ *
+ * 这是**选择器唯一允许返回的东西**：`legacy.partial` 在流式期间几乎每个 token 换
+ * 一次引用，选中它等于让 dock 每个 token 重渲染一次（连带重算变量、台词、并调和
+ * 整条 pill 与弹窗）。 kind 是字符串，同一个 block 类型下永远 `Object.is` 相等，
+ * store 的订阅比较于是不会翻。 没有 block（形状不对 / 空数组）一律 null，不抛。
+ */
+export function toStreamKindRaw(partial: unknown): string | null {
+  const last = lastBlock(partial);
+  if (!last) return null;
+  const kind = last.kind;
+  return typeof kind === 'string' ? kind : OTHER_KIND;
+}
+
+/** 原始 kind → 状态机认的那四种（未知、空串、非字符串一律 `other`；没有 block 才是 null）。 */
+export function normalizeStreamKind(raw: string | null): StreamKind | null {
+  if (raw === null) return null;
+  if (raw === 'reasoning') return 'reasoning';
+  if (raw === 'text') return 'text';
+  if (raw === 'tool-call') return 'tool-call';
   return 'other';
+}
+
+/** `legacy.partial` 的最后一块 → 她正在产出什么。 */
+export function toStreamKind(partial: unknown): StreamKind | null {
+  return normalizeStreamKind(toStreamKindRaw(partial));
+}
+
+// ── 内容签名 memo ──
+//
+// 上面两个"取 store 自己的子对象"的选择器只能挡住 store **换引用**的那一半。 还有
+// 一半是"这一次渲染本来就要发生"：事实边沿、睡眠计时、动作音区都会让 dock 重渲染，
+// 而每次渲染都新建 facts/tools/pending，下游（React 的 props 比较、按身份 memo 的
+// 消费方）就会被无意义地惊动。 于是派生值按下面的规则保持引用稳定：
+//
+//   输入引用没变 → 上一份值（一次 `===`）
+//   引用变了但内容相等 → 还是上一份值（`same*` 逐字段比较，不建字符串、不建数组）
+
+/** 一个 memo 槽：`raw` 是派生输入的**身份**，`value` 是派生结果。 */
+export interface MemoSlot<T> {
+  raw: unknown;
+  value: T;
+}
+
+/** 按输入 memo 出一个引用稳定的值。 纯函数：槽由调用方（hook 的 ref）持有。 */
+export function memoValue<T>(
+  slot: MemoSlot<T> | null,
+  raw: unknown,
+  make: () => T,
+  same?: (a: T, b: T) => boolean,
+): MemoSlot<T> {
+  if (slot && slot.raw === raw) return slot;
+  const built = make();
+  if (slot && same && same(slot.value, built)) return { raw, value: slot.value };
+  return { raw, value: built };
+}
+
+/** 两条 `RunningToolFact` 是不是同一件事。 字段逐一比，**不**读 `argsRaw` 的内容。 */
+function sameTool(a: RunningToolFact, b: RunningToolFact): boolean {
+  return a.name === b.name && a.phase === b.phase && a.argsRaw === b.argsRaw
+    && a.turn === b.turn && a.step === b.step && a.time === b.time && a.subCalls === b.subCalls;
+}
+
+/** 工具数组的内容签名（逐项比较）。 空数组与空数组相等 —— 那是流式期间的常态。 */
+export function sameTools(a: readonly RunningToolFact[], b: readonly RunningToolFact[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!sameTool(a[i], b[i])) return false;
+  return true;
+}
+
+/** 两条"等你的事"是不是同一件。 */
+export function samePending(a: PendingFact | null, b: PendingFact | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  return a.kind === b.kind && a.toolName === b.toolName
+    && a.reason === b.reason && a.questions === b.questions;
+}
+
+/** 派生 `PetFacts` 的全部输入：全是原始值，或已被 memo 成引用稳定的对象。 */
+export interface SeatInputs {
+  busy: boolean;
+  queued: number;
+  errored: boolean;
+  unread: boolean;
+  pending: PendingFact | null;
+  tools: RunningToolFact[];
+  stream: StreamKind | null;
+  sleeping: boolean;
+}
+
+/** 输入的**内容**签名：全原始值比较，不建字符串。 */
+export function sameSeatInputs(a: SeatInputs, b: SeatInputs): boolean {
+  return a.busy === b.busy && a.queued === b.queued && a.errored === b.errored
+    && a.unread === b.unread && a.sleeping === b.sleeping && a.stream === b.stream
+    && samePending(a.pending, b.pending) && sameTools(a.tools, b.tools);
+}
+
+/**
+ * `now` 会不会影响派生结果。
+ *
+ * 只有"一次**带开始时间**的调用正在跑"时才影响 —— `deriveState` 的 slow 判定和台词
+ * 里的 `{secs}` 都要求那个 `time`。 其余时候把 now 钉在上一份上：签名才不会被毫秒
+ * 打散，而毫秒打散正是老实现里 facts 每次渲染都换引用的原因。 语义与"每渲染取一次
+ * Date.now()"完全等价：没有 `time` 的地方没有任何一处读 `facts.now`。
+ */
+export function needsNow(inputs: SeatInputs): boolean {
+  const first = inputs.tools[0];
+  return !!first && typeof first.time === 'number';
+}
+
+/** 输入 → 事实。 只在 memo 判定"真的变了"时调用。 */
+export function buildFacts(inputs: SeatInputs, now: number): PetFacts {
+  return {
+    ...emptyFacts(now),
+    enabled: TUNING.reactToStatus,
+    pending: inputs.pending,
+    running: inputs.busy,
+    errored: inputs.errored,
+    unread: inputs.unread,
+    tools: inputs.tools,
+    stream: inputs.stream,
+    queued: inputs.queued,
+    idleMs: inputs.sleeping ? TUNING.sleepAfterMs : 0,
+  };
+}
+
+/** memo 槽：输入 + 它派生出的那一份事实。 */
+export interface FactsSlot {
+  inputs: SeatInputs;
+  facts: PetFacts;
+}
+
+/** facts 的 memo 规则：输入内容没变、且 `now` 不参与派生 → 返回**上一份对象**。 */
+export function memoFacts(slot: FactsSlot | null, inputs: SeatInputs, now: number): FactsSlot {
+  if (slot && !needsNow(inputs) && sameSeatInputs(slot.inputs, inputs)) return slot;
+  return { inputs, facts: buildFacts(inputs, now) };
+}
+
+// ── 模块级选择器：闭包无关的那几个写成常量，身份一辈子不变（store 因此不必因
+//    重渲染而重新订阅）。 ──
+
+/** store 自己的子对象（引用稳定），字段在下面用形状守卫读。 */
+const selectRunningCalls = (s: typeof NO_CHAT): unknown => (s && s.legacy ? s.legacy.runningCalls : null);
+
+/** 只取**原始值**：最后一个 block 的 kind。 见 `toStreamKindRaw`。 */
+const selectStreamRaw = (s: typeof NO_CHAT): string | null =>
+  (s && s.legacy ? toStreamKindRaw(s.legacy.partial) : null);
+
+/** hook 里的 memo 槽：按输入引用/内容复用上一份值。 */
+function useMemoValue<T>(raw: unknown, make: () => T, same?: (a: T, b: T) => boolean): T {
+  const slotRef = React.useRef<MemoSlot<T> | null>(null);
+  slotRef.current = memoValue(slotRef.current, raw, make, same);
+  return slotRef.current.value;
 }
 
 export function usePetStatus(props: DockSeatProps): PetStatus {
@@ -161,32 +333,29 @@ export function usePetStatus(props: DockSeatProps): PetStatus {
   const useChat: SnapshotHook<typeof NO_CHAT> = props.useChat || useNoChat;
   const sessionId = props.sessionId;
 
-  const busy = useSession((s) =>
-    s.running || (s.pendingSubmissions ? s.pendingSubmissions.length > 0 : false)
-  );
-  const queued = useSession((s) => (Array.isArray(s.pendingSubmissions) ? s.pendingSubmissions.length : 0));
-  const errored = useSession((s) =>
-    s.openState === 'error' || s.lastAgentError != null || s.promptError != null
-  );
+  const busy = useSession(selectBusy);
+  const queued = useSession(selectQueued);
+  const errored = useSession(selectErrored);
   // 取的是**实例本身**（引用稳定），字段在下面用形状守卫读。
-  const pendingInteraction = useStatus((map) => {
+  const pendingInteraction = useStatus(React.useCallback((map: Map<string, unknown>) => {
     if (sessionId === undefined) return null;
     const entry = map.get(sessionId) as { pendingInteraction?: unknown } | undefined;
     return entry ? entry.pendingInteraction || null : null;
-  });
-  const unread = useStatus((map) => {
+  }, [sessionId]));
+  const unread = useStatus(React.useCallback((map: Map<string, unknown>) => {
     if (sessionId === undefined) return false;
     const entry = map.get(sessionId) as { completionUnread?: boolean } | undefined;
     return entry ? !!entry.completionUnread : false;
-  });
+  }, [sessionId]));
 
   // 这三样都取自 store 自己的子对象：store 只在内容变化时换引用，所以选择器稳定。
-  const rawCalls = useChat((s) => (s && s.legacy ? s.legacy.runningCalls : null));
-  const partial = useChat((s) => (s && s.legacy ? s.legacy.partial : null));
+  const rawCalls = useChat(selectRunningCalls);
+  const streamRaw = useChat(selectStreamRaw);
 
-  const tools = toRunningTools(rawCalls);
-  const stream = toStreamKind(partial);
-  const pending = toPendingFact(pendingInteraction);
+  // 派生值同样引用稳定：store 偶尔重建一个内容相同的数组，下游也不该被惊动。
+  const tools = useMemoValue(rawCalls, () => toRunningTools(rawCalls), sameTools);
+  const pending = useMemoValue(pendingInteraction, () => toPendingFact(pendingInteraction), samePending);
+  const stream = normalizeStreamKind(streamRaw);
   const toolName = (tools.find((t) => t.phase !== 'preparing') || tools[0] || null)?.name || null;
 
   // ── 边沿检测 ──
@@ -234,23 +403,30 @@ export function usePetStatus(props: DockSeatProps): PetStatus {
     return () => clearTimeout(id);
   }, [busy, firstTime]);
 
+  // 事实对象：内容签名 memo。 一次"什么都没变"的重渲染（例如一个 token 落进文本块）
+  // 拿到的是**同一个 facts 引用** —— 下游按身份比较的消费方因此不会被惊动。
+  const inputs: SeatInputs = { busy, queued, errored, unread, pending, tools, stream, sleeping };
+  const factsRef = React.useRef<FactsSlot | null>(null);
+  factsRef.current = memoFacts(factsRef.current, inputs, Date.now());
+  const facts = factsRef.current.facts;
+
   return {
-    facts: {
-      ...emptyFacts(Date.now()),
-      enabled: TUNING.reactToStatus,
-      pending,
-      running: busy,
-      errored,
-      unread,
-      tools,
-      stream,
-      queued,
-      idleMs: sleeping ? TUNING.sleepAfterMs : 0,
-    },
+    facts,
     toolName,
     events: eventsRef.current,
     eventSeq: eventSeqRef.current,
   };
+}
+
+/** `useSession` 的三条读法：全是原始值，闭包无关，所以是模块级常量。 */
+function selectBusy(s: typeof NO_SESSION): boolean {
+  return s.running || (s.pendingSubmissions ? s.pendingSubmissions.length > 0 : false);
+}
+function selectQueued(s: typeof NO_SESSION): number {
+  return Array.isArray(s.pendingSubmissions) ? s.pendingSubmissions.length : 0;
+}
+function selectErrored(s: typeof NO_SESSION): boolean {
+  return s.openState === 'error' || s.lastAgentError != null || s.promptError != null;
 }
 
 // Re-export for the view's convenience.

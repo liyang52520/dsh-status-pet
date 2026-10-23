@@ -24,7 +24,12 @@ export const THEME = [
   // `overflow:hidden` 裁掉 —— 露出来的正好是中间那 3/5。 纯遮罩，不参与重采样，
   // 所以裁切边落在半像素上也无所谓。 尺寸由 pill.ts 内联写死（20px），因为这个盒子
   // 没有任何内容能撑开它（画布是绝对定位的）。
-  '.status-pet-resident{position:relative;display:block;flex:none;overflow:hidden;}',
+  // `contain:strict` 是安全的，而且正是这个盒子的形状允许的：它**有**自己的显式尺寸
+  // （size containment 的前提，画布是绝对定位的、撑不开它），绝对定位那层本来就在
+  // 自己的定位祖先里（layout containment 不改变结果），`overflow:hidden` 也本来就在
+  // 裁（paint containment 只是把"这里外互不相干"声明给浏览器）。 于是这场 20px 的小窗
+  // 不再参与任何祖先的布局/绘制失效传播 —— 弹窗闪烁、动画、台词每一拍都不必让它重算。
+  '.status-pet-resident{position:relative;display:block;flex:none;overflow:hidden;contain:strict;}',
   '.status-pet-resident>canvas{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);}',
   // 状态栏**没有台词框了**（`.status-pet-line` / `.left` / `.right` 随设置一起删掉）：
   // dock 现在只演动画，台词只在弹窗的字幕行里读。
@@ -198,7 +203,11 @@ export const THEME = [
   '.status-pet-field-label{flex:0 0 40px;font-size:12px;line-height:18px;padding-top:3px;color:var(--dsw-alias-label-tertiary);}',
   '.status-pet-field-body{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
   '.status-pet-library{flex:1 1 100%;display:flex;flex-direction:column;gap:1px;min-width:0;max-height:var(--status-pet-scroll-h,min(44vh,360px));overflow:auto;overscroll-behavior:contain;}',
-  '.status-pet-library-row{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;min-width:0;cursor:pointer;}',
+  // `contain:layout paint`：行里是一块**每帧都在画**的缩略图（ActionThumb），106 行同时
+  // 挂在滚动区里。 它只声明"这一行的内部排版与绘制和外面无关"，**不改尺寸**：行高仍由
+  // 内容（80px 画布 + 5px 内边距）撑出来，`layout`（不是 `size`）不参与固有尺寸计算，
+  // 行内也没有绝对定位的后代。 收益是缩放/换皮/滚动的失效传播被切在这一行之内。
+  '.status-pet-library-row{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;min-width:0;cursor:pointer;contain:layout paint;}',
   '.status-pet-library-check{flex:none;margin:0;cursor:pointer;}',
   '.status-pet-library-row canvas{flex:none;border-radius:3px;}',
   '.status-pet-library-name{font-size:12px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}',
@@ -212,7 +221,8 @@ export const THEME = [
   '.status-pet-bulk-ops{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}',
   '.status-pet-full{color:var(--dsw-alias-state-warn-primary);}',
   '.status-pet-library-group{padding:4px 4px 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);}',
-  '.status-pet-row{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 6px;border:.5px solid transparent;border-radius:6px;background:transparent;color:inherit;font-family:inherit;text-align:left;cursor:pointer;width:100%;box-sizing:border-box;}',
+  // 同上：选择器里一行一缩略图，同样只隔离、不改尺寸。
+  '.status-pet-row{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 6px;border:.5px solid transparent;border-radius:6px;background:transparent;color:inherit;font-family:inherit;text-align:left;cursor:pointer;width:100%;box-sizing:border-box;contain:layout paint;}',
   '.status-pet-row:hover{background:var(--dsw-alias-interactive-bg-hover);}',
   '.status-pet-row.active{border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent);}',
   '.status-pet-row.hi{background:var(--dsw-alias-interactive-bg-hover);}',
@@ -244,7 +254,8 @@ export const THEME = [
   '.status-pet-grid>canvas{position:absolute;inset:0;width:100%;height:100%;}',
   '.status-pet-grid::after{content:"";position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(to right,var(--dsw-alias-border-l2,rgba(127,127,127,.45)) 1px,transparent 1px),linear-gradient(to bottom,var(--dsw-alias-border-l2,rgba(127,127,127,.45)) 1px,transparent 1px);background-size:calc(100% / var(--status-pet-grid-n)) calc(100% / var(--status-pet-grid-n));}',
   '.status-pet-filmstrip{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:2px 0;min-width:0;}',
-  '.status-pet-frame-thumb{padding:2px;border:.5px solid var(--dsw-alias-border-l2);border-radius:6px;background:transparent;cursor:pointer;line-height:0;flex:none;}',
+  // 缩略图格子：2px 内边距 + 一整块画布，尺寸完全自足（和上面两行同理，只隔离不设尺寸）。
+  '.status-pet-frame-thumb{padding:2px;border:.5px solid var(--dsw-alias-border-l2);border-radius:6px;background:transparent;cursor:pointer;line-height:0;flex:none;contain:layout paint;}',
   '.status-pet-frame-thumb.active{border-color:var(--dsw-alias-state-business-primary);outline:1px solid var(--dsw-alias-state-business-primary);}',
   '.status-pet-frame-thumb canvas{border-radius:3px;}',
   '@container (min-width:380px){.status-pet-stage{grid-template-columns:minmax(0,512px) auto;justify-content:center;}}',

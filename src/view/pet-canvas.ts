@@ -27,7 +27,7 @@ import { FACE } from '../skin/geometry.ts';
 import type { ResolvedSkin } from '../skin/resolve.ts';
 import { activeSkin, bestSkin, skinFor, actionSkinFor } from '../skin/session.ts';
 import { startSurface, canvasAttrs } from '../platform/surface.ts';
-import type { MutableRef } from '../platform/surface.ts';
+import type { MutableRef, SurfaceHandle } from '../platform/surface.ts';
 import { useReaction } from './reaction.ts';
 import { useReducedMotion } from './reduce-motion.ts';
 import { translatorOrFallback } from '../labels/index.ts';
@@ -108,8 +108,13 @@ export function PetCanvas(props: PetCanvasProps) {
   const outerReaction = props.reaction;
 
   const stateRef = React.useRef('idle');
+  // 表面句柄：状态一变要**叫醒**它。 限期驱动的时钟在画面不变时会睡过去（这正是
+  // 它省下 18~43× 唤醒的地方），所以「输入变了」必须由改输入的人负责唤醒 —— 否则
+  // 摸她一下、状态翻一页，画面要等下一次自己该醒的时候才跟上。
+  const handleRef = React.useRef<SurfaceHandle | null>(null);
   React.useEffect(() => {
     stateRef.current = outerReaction || reaction || pinnedState || 'idle';
+    if (handleRef.current) handleRef.current.wake();
   }, [outerReaction, reaction, pinnedState]);
 
   const reducedRef = useReducedMotion();
@@ -151,7 +156,7 @@ export function PetCanvas(props: PetCanvasProps) {
     // surface calls it once per change, not once per frame.
     const skinFn = resolveSource(sourceRef.current);
     const roll = props.lead ? 'lead' as const : props.follow ? 'follow' as const : 'free' as const;
-    return startSurface(canvas, {
+    const handle = startSurface(canvas, {
       skin: skinFn,
       state: stateRef,
       reduced: reducedRef,
@@ -160,6 +165,11 @@ export function PetCanvas(props: PetCanvasProps) {
       roll,
       onAction: (id) => { const fn = onActionRef.current; if (fn) fn(id); },
     });
+    handleRef.current = handle;
+    return () => {
+      handleRef.current = null;
+      handle();
+    };
     // `interactive` swaps the element between a bare <canvas> and a <button><canvas>:
     // the canvas node changes, so the surface must re-bind or it keeps ticking a
     // detached node while the visible one stays blank.
@@ -171,10 +181,19 @@ export function PetCanvas(props: PetCanvasProps) {
   // the SAME geometry the surface will pick (FACE + the same scale), or React's
   // width/height attributes and `prepare()` disagree and the first frames get
   // cleared.  There is one face now, so there is nothing to ask the session about.
+  //
+  // 预览画布（工作台一屏两百多块缩略图）挂载时只拿一个 **1×1** 的 backing store：
+  // CSS 盒子还是最终尺寸（布局、可见性、pixelated 全不变），真正的 160×160 由 surface
+  // 在**第一次真要画**时分配 —— 那时它已经被观察器证明可见了。 挂载即分配的 200 块
+  // 画布是 200 × 100KB ≈ 20MB，只为了给看不见的行留位置。
+  //
+  // 这一档必须是**挂载时定死的**：`follow`/`lead` 会在喂食、走路、换页时翻转，跟着变
+  // 的话 React 会把 width/height 属性改回 1×1 —— 等于每翻一次页白清一次画布。
   const initScale = props.scale ?? 1;
   const pw = FACE.canvasW * initScale;
   const ph = FACE.canvasH * initScale;
-  const attr = canvasAttrs(pw, ph, pw * zoom, ph * zoom, props.smooth);
+  const deferBacking = React.useRef(!(props.lead || props.follow)).current;
+  const attr = canvasAttrs(pw, ph, pw * zoom, ph * zoom, props.smooth, deferBacking);
 
   if (!interactive) {
     return h('canvas', { ref: canvasRef, 'aria-hidden': true, ...attr });

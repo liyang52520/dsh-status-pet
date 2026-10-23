@@ -18,8 +18,16 @@
 // reduced-motion 更彻底：一辈子站在正中，走都不走。
 
 import { addTicker } from './clock.ts';
+import type { Waker } from '../player/scheduler.ts';
 import { ROAM, createRoam, roamWalkable, stepRoam } from '../behavior/roam.ts';
 import type { RoamState } from '../behavior/roam.ts';
+
+/** 走路时贴着一帧走（位移要连续）；站着时按状态机的 `until` 精确睡到下一段。 */
+const WALK_TICK_MS = 16;
+/** 暂停/走不动时的兜底轮询：这不是节奏，是「万一没人 wake 我」的上限。 走路本身
+ *  在她站着的时候是**零**唤醒的 —— 只有被暂停（信息页、喂食、抚摸、睡着）或舞台还
+ *  没量到宽度时才会走这条。 */
+const PAUSED_CHECK_MS = 400;
 
 export interface RoamOptions {
   /** 被移动的那一层（宠物外面包的那一层）。 它的 `transform` 由这里独占。 */
@@ -36,8 +44,12 @@ export interface RoamOptions {
   onWalking?: (walking: boolean) => void;
 }
 
-/** 开始走。 返回 disposer（移除 ticker、断开观察、把 transform 留在原地）。 */
-export function startRoam(opts: RoamOptions): () => void {
+/** `startRoam` 的返回值：可调用的 disposer + `wake()`（暂停状态翻转时用）。 */
+export type RoamHandle = Waker;
+
+/** 开始走。 返回 RoamHandle（可调用 disposer + `wake()`）：移除 ticker、断开观察、
+ *  transform 留在原地。 */
+export function startRoam(opts: RoamOptions): RoamHandle {
   const element = opts.element;
   const random = opts.random || Math.random;
   const hold = opts.hold;
@@ -106,23 +118,29 @@ export function startRoam(opts: RoamOptions): () => void {
     apply(span / 2, false);
   }
 
-  function tick(now: number): void {
+  function tick(now: number): number {
     if (opts.reduced.current) {
       // 减少动态：她站在正中，一步不走。 位置回到 0（= 居中）。 状态机的坐标也要
       // 一起归中 —— 只挪 transform 的话，用户在系统设置里把"减少动态"关掉，她会从
       // 正中**直接跳回**原来站的地方。
       center();
       report(false);
-      return;
+      return PAUSED_CHECK_MS;
     }
     if (hold && hold.current) {
       // 暂停：位置不动，姿势留在原地 —— 见文件头。
       report(false);
-      return;
+      return PAUSED_CHECK_MS;
     }
     const pose = stepRoam(state, { now, span, random });
     apply(pose.x, pose.facing < 0);
     report(pose.walking);
+    // 下一次唤醒：腿在动就贴着帧；站着就精确睡到这段休息结束；舞台还没量到宽度
+    // （可走范围为 0）就慢查一次 —— ResizeObserver 会给更快的唤醒。
+    if (pose.walking) return WALK_TICK_MS;
+    if (!roamWalkable(span)) return PAUSED_CHECK_MS;
+    const wait = state.until - now;
+    return wait > 0 ? wait : 0;
   }
 
   const off = addTicker(tick);
@@ -130,7 +148,12 @@ export function startRoam(opts: RoamOptions): () => void {
   let observer: { observe: (target: Element) => void; disconnect: () => void } | null = null;
   if (opts.container && typeof ResizeObserver !== 'undefined') {
     try {
-      observer = new ResizeObserver(() => { remeasure(); });
+      observer = new ResizeObserver(() => {
+        // 宽度变了 = 可走范围变了：不光要重量，还要**马上醒过来**，否则限期调度
+        // 会让她在旧范围上继续睡到下一次自己该醒的时候。
+        remeasure();
+        off.wake();
+      });
       observer.observe(opts.container);
     } catch {
       // 某些宿主会在这里抛（假的 ResizeObserver）：退化回"只量一次"。
@@ -138,11 +161,13 @@ export function startRoam(opts: RoamOptions): () => void {
     }
   }
 
-  return () => {
+  const handle = (() => {
     off();
     if (observer) observer.disconnect();
     // transform 刻意**不清掉**：她停在哪儿，就从哪儿接着。 清掉会让她在被摸、
     // 被喂的那一瞬间弹回正中。
     report(false);
-  };
+  }) as RoamHandle;
+  handle.wake = () => off.wake();
+  return handle;
 }

@@ -9,6 +9,13 @@
 // The ref object is the SAME object for every caller, which is also what makes
 // it safe to read from a `requestAnimationFrame` callback: the listener writes
 // `.current` and nothing has to re-render.
+//
+// 有一个例外必须显式处理：**用户关掉「减少动态」**。 开着的时候画面是冻的，限期时钟
+// 只按 cycle 收尾（最长 3.4 s）醒一次 —— 所以关掉的那一刻如果没人叫醒它们，宠物最多
+// 要 3.4 秒才重新动起来（改造前是下一帧，那是一次真实的响应性回退）。 reduced 是
+// **全局**输入，一翻转就是所有表面的输入都变了 —— 这正是 `wakeAllTickers()` 的用途。
+
+import { wakeAllTickers } from '../platform/clock.ts';
 
 /** The one shared answer. */
 const REDUCED: { current: boolean } = { current: false };
@@ -24,7 +31,11 @@ function install(): void {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
     REDUCED.current = query.matches;
-    const onChange = () => { REDUCED.current = query.matches; };
+    const onChange = () => {
+      REDUCED.current = query.matches;
+      // 翻到哪一边都要立刻醒：开→关是恢复动画，关→开是马上冻住。
+      wakeAllTickers();
+    };
     if (typeof query.addEventListener === 'function') query.addEventListener('change', onChange);
     else if (typeof query.addListener === 'function') query.addListener(onChange);
     installed = true;

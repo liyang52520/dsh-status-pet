@@ -1,0 +1,50 @@
+
+────────────────────
+  memory-bench
+────────────────────
+  node v24.15.0   gc=on
+  run with --expose-gc for exact retention numbers:
+    node --expose-gc --experimental-strip-types perf/memory-bench.ts
+
+───────────────────────────
+  1. 载入 —— 包体与 catalog 求值
+───────────────────────────
+  client.js (built)                 不存在 —— 构建产物不在 git 里（基线体积见 README 记录）
+  client.artwork.js (built)         不存在 —— 构建产物不在 git 里（不 minify，体积未变）
+  src/skin/catalog.ts (source)      13.4 MB
+  catalog 模块求值                      113 ms, heap +37.6 MB, skins 1
+  catalog 求值后 heapUsed              45.6 MB（进程累计，含 13.4 MB 源码字符串）
+  注：求值测得的是「首帧脚本求值 + 对象图」，不是稳态驻留（字符串是常量池的一部分，进程结束前不回收）。
+  actions / frames                  106 / 424   (prop 帧 0)
+  palette / states                  256 / 24
+
+──────────────────────────
+  2. 解析 —— 全部冻结帧 → 调色板索引
+──────────────────────────
+  一帧 sprite 尺寸                      128 × 128 px  = 64 KiB as RGBA
+  全量解析                              424 sprites, 29.6 ms  (69.9 µs/frame)
+  解析保留 (Uint8Array)                 6.63 MiB  (1 byte/px, 16 KiB/frame)
+
+──────────────────────────────────────────────
+  3. 单帧重建 —— RGBA 缓冲填充（raster.blitFast 的热路径）
+──────────────────────────────────────────────
+  2000 次冷重建                         43.9 ms  (21.9 µs/frame)
+  一次冷重建分配                           0 KiB (retained)
+
+─────────────────────────────
+  4. 驻留 —— 预渲染 bitmap 的字节预算
+─────────────────────────────
+  一帧 bitmap                         64 KiB  (128×128×4)
+  无上限（HEAD）需求                       26.5 MiB  (424 × 64 KiB)
+  bitmap.ts: 无上限 WeakMap（HEAD，改造前）
+  HEAD 没有 bitmapStats()/resetBitmapCache()，只能给出结构性数字：
+    无上限 WeakMap 会让全部 424 帧的 bitmap 一直驻留 = 26.5 MiB，
+    且 sprite 来自冻结 catalog，WeakMap 不会自己释放 —— 这就是要加字节预算的原因。
+
+────────────────────
+  小结（低配机视角）
+────────────────────
+  · 解析：6.63 MiB 的 Uint8Array，69.9 µs/帧（一次会话一次，按需；这里是全量）
+  · 位图：64 KiB/帧 —— 全缓存 26.5 MiB；
+          预算 8 MiB ≈ 128 帧，够任何一条 live 循环（最大的状态 25 个动作）。
+  · 重建：21.9 µs/帧，所以淘汰/重建几乎免费（对得上基线 22 µs）。

@@ -19,6 +19,51 @@ import { MAX_SELECTION } from './skin/model.ts';
 // The dock entry's position is fixed.
 export const DOCK_ORDER = -1000;
 
+/** Run `fn` once, as soon as the host is past its first paint (or idle), never
+ *  inside the caller's factory.
+ *
+ *  Fetching + evaluating the 13.8 MB artwork chunk is the single most expensive
+ *  thing this plugin does, and it used to start synchronously in the module
+ *  factory — competing with the dock's first paint and the user's first
+ *  keystrokes on exactly the low-end machine this is meant to help.  The pet
+ *  draws a blank canvas until the chunk lands either way; this only moves WHEN
+ *  the work starts, by a frame or two.
+ *
+ *  Every host API here can be absent, and the ones that exist can still never
+ *  fire (a background tab gets no rAF; a host that ignores rIC's `timeout` never
+ *  calls back), so each branch carries a plain `setTimeout` fallback. */
+function afterFirstPaint(fn: () => void): void {
+  let done = false;
+  const once = (): void => {
+    if (done) return;
+    done = true;
+    fn();
+  };
+  const w = typeof window === 'undefined' ? undefined : window;
+
+  const idle = w && typeof w.requestIdleCallback === 'function'
+    ? w.requestIdleCallback.bind(w)
+    : null;
+  if (idle) {
+    idle(once, { timeout: 2000 });
+    setTimeout(once, 2500);
+    return;
+  }
+
+  const raf = w && typeof w.requestAnimationFrame === 'function'
+    ? w.requestAnimationFrame.bind(w)
+    : null;
+  if (raf) {
+    // Two frames: the first is the paint the dock is waiting on, the second
+    // lands after it — the loader is then off the critical path.
+    raf(() => raf(once));
+    setTimeout(once, 1000);
+    return;
+  }
+
+  setTimeout(once, 0);
+}
+
 export function loadArtworkChunk(require: (spec: string) => unknown): void {
   const async = (require as { async?: (spec: string) => Promise<unknown> }).async;
   if (typeof async !== 'function') return;
@@ -45,7 +90,7 @@ export function loadArtworkChunk(require: (spec: string) => unknown): void {
       }
     });
   };
-  load(0);
+  afterFirstPaint(() => load(0));
 }
 
 interface PluginContext {

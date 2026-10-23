@@ -32,6 +32,9 @@ function sharedObserver(): IntersectionObserver | null {
     return null;
   }
   observer = new IntersectionObserver((entries) => {
+    // 这条回调是**热路径**（滚动时每帧可能来一批 entry），所以它刻意只做一件事：
+    // 查表 + 调用。 不建闭包、不建数组、不用 `forEach`/`map`/解构 —— 索引循环里
+    // 一个临时变量都不落堆。 观察者本身也只有一个（见文件头）。
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
       const fn = watchers.get(entry.target);

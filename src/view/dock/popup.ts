@@ -55,6 +55,7 @@ import { useReducedMotion } from '../reduce-motion.ts';
 import { useLineScroll } from '../line-scroll.ts';
 import { PetCanvas } from '../pet-canvas.ts';
 import { startRoam } from '../../platform/roam.ts';
+import type { RoamHandle } from '../../platform/roam.ts';
 import { CARE, eatActionFor, noteFed, notePetted, readCare } from './care.ts';
 
 /** Module-level so its identity is stable (see pet-canvas.ts). */
@@ -166,23 +167,39 @@ export function DockPopup(props: {
   const roamActive = page === 'pet' && !feeding && !reaction
     && walkId !== null && props.state !== 'sleep';
   const roamHold = React.useRef(true);
+  /** 驱动的唤醒器（可调用的 disposer + `wake()`）：暂停翻转时用。 存 ref 而不是
+   *  state —— 它一辈子不变，进 state 只会多一次重渲染。 */
+  const roamWakeRef = React.useRef<RoamHandle | null>(null);
   const useIsoLayoutEffect = React.useLayoutEffect || React.useEffect;
   // 布局 effect：必须在下面那个（被动）effect 启动驱动之前就把暂停状态写进去，否则
-  // 挂载的那一帧她会先走一步。
-  useIsoLayoutEffect(() => { roamHold.current = !roamActive; });
+  // 挂载的那一帧她会先走一步。 翻转时还要**立刻唤醒**驱动：限期调度在她暂停期间
+  // 把下一次唤醒排到了几百毫秒之后（`PAUSED_CHECK_MS`），不唤醒的话取消暂停这一下
+  // 没人听见 —— 视觉上就是"摸完她站在原地发呆"。 这里只写 ref + wake()，**不做任何
+  // 布局读**（读 clientWidth 会强制同步排版，正是驱动层刻意避开的东西）。
+  useIsoLayoutEffect(() => {
+    roamHold.current = !roamActive;
+    const handle = roamWakeRef.current;
+    if (handle) handle.wake();
+  }, [roamActive]);
 
   // 驱动只随（走路动作 id / 缩放）重建：暂停状态走上面的 ref，所以被摸一下不会把她
   // 的位置推倒重来。 lcdZoom 变 = 画布的 CSS 尺寸变 = 可走范围变，所以它要重建。
   React.useEffect(() => {
     const element = roamRef.current;
     if (!walkId || !element) return;
-    return startRoam({
+    const handle = startRoam({
       element,
       container: stageRef.current,
       reduced,
       hold: roamHold,
       onWalking: setWalking,
     });
+    roamWakeRef.current = handle;
+    return () => {
+      // 先摘 ref 再拆：拆的过程中（report(false)）她不该被当成"还活着"的驱动。
+      roamWakeRef.current = null;
+      handle();
+    };
   }, [walkId, lcdZoom, reduced]);
 
   // 走路的这几十秒里，液晶演她自己的走路动作，而不是镜像 dock —— 跑起来的人不会同时
