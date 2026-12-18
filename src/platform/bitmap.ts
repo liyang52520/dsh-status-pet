@@ -9,7 +9,7 @@
 // sprites they describe".  They do not: the sprites come from the FROZEN catalog
 // (src/skin/catalog.ts), which the module holds for the life of the page, so a
 // WeakMap never releases anything a page has ever drawn.  Measured over the
-// shipped catalog: 424 frames × 128×128 × 4 B = 27.8 MB of offscreen canvases,
+// shipped catalog: 428 frames × 128×128 × 4 B = 27.8 MB of offscreen canvases,
 // all resident.  Filling one bitmap costs ~22 µs (perf probe), so dropping one is
 // essentially free — which is exactly what a byte budget is for.
 //

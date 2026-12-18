@@ -31,12 +31,19 @@ export const en = {
   //    Separate keys, so editing one cannot silently retitle the other. ──
   'tama.key.pet': 'Pet',
   'tama.key.status': 'Status',
-  'tama.key.feed': 'Feed',
+  'tama.key.game': 'Game',
   'tama.meter.full': 'Fed',
   'tama.meter.joy': 'Mood',
+  /** The feeding affordance (the tummy meter IS the button, now that C is the game). */
+  'tama.feed': 'Feed her',
   /** The meters' hover text — only meaningful below the low threshold. */
-  'tama.hungry': 'She is hungry — press C to feed her',
+  'tama.hungry': 'She is hungry — click this bar to feed her',
   'tama.lonely': 'She is lonely — press A to pet her',
+  /** The game page: start hint, game-over hint, the canvas' accessible name. */
+  'tama.game.start': 'Space / tap to jump',
+  'tama.game.over': 'Ouch · {score}',
+  'tama.game.best': 'best {best} · tap to retry',
+  'tama.game.label': 'Dino runner: space or tap to jump',
   /** The info page's second line: the action she is playing (its catalog name). */
   'tama.playing': 'Playing: {name}',
   'tama.playingNone': 'Nothing playing right now',

@@ -3,7 +3,8 @@
 //   { "v": 1,                       this schema
 //     "skin": "whale-chan",         which built-in is active
 //     "assignments": { … },         per-skin assignment diff (skin/overrides.ts)
-//     "care": { … } }               the popup pet's own tummy/mood (view/dock/care.ts)
+//     "care": { … },                the popup pet's own tummy/mood (view/dock/care.ts)
+//     "game": { "best": 42 } }      the little dino game's high score (game/engine.ts)
 //
 // What the user owns is therefore: WHICH skin, WHICH of that skin's own actions each
 // state plays, and how well the pet itself is doing.  A document an older install
@@ -44,6 +45,9 @@ export interface Stored {
    *  `{ full, fullAt, joy, joyAt }`，缺项 = 从没照顾过。 语义与清洗都在
    *  view/dock/care.ts —— 那边不 import 这边，靠结构对齐（skin 层不依赖 view 层）。 */
   care?: { full?: number; fullAt?: number; joy?: number; joyAt?: number };
+  /** 弹窗里那局小恐龙的记录：最高分。 语义与清洗在 game/engine.ts
+   *  (`sanitizeBest`) —— 那边不 import 这边，靠结构对齐（skin 层不依赖 game 层）。 */
+  game?: { best?: number };
 }
 
 // ── reading ──

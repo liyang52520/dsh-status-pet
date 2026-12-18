@@ -18,12 +18,13 @@
 // Pure: no storage, no registry, no events.  `session.ts` is what makes it live.
 
 import { STATE_NAMES } from '../behavior/vocabulary.ts';
-import type { StateName } from '../behavior/vocabulary.ts';
+import type { StateName, Tone } from '../behavior/vocabulary.ts';
 import { FACE } from './geometry.ts';
 import { DEFAULT_FRAME_MS } from './model.ts';
 import type { Action, Artwork, Sprite } from './model.ts';
 import { actionById } from './library.ts';
 import { blankRows, spriteFor } from './pixels.ts';
+import { ACTION_TONES } from './tones.ts';
 
 /** One frame, parsed and render-ready: its sprite plus the whole-frame offset
  *  (the renderer draws at `padX + dx`). */
@@ -40,6 +41,9 @@ export interface ResolvedAnimation {
    *  so the dock can pick a speech line for the tone she is currently in.
    *  Optional: a hand-built animation (a fixture) carries no id. */
   id?: string;
+  /** 这个动作的音区（见 skin/tones.ts）。 导演用它把相邻动作编成一个场景：
+   *  同一音区的动作连着演几拍，再换主题。 没有标签的手搭动画为 undefined。 */
+  tone?: Tone;
   frames: ResolvedFrame[];
   /** One full play-through, in ms.  Computed once here instead of re-summing
    *  the frame list on every tick (the reducer asks for it two or three times
@@ -92,7 +96,7 @@ export interface ResolvedSkin {
   baseY: number;
 }
 
-function animationOf(action: Action): ResolvedAnimation {
+function animationOf(action: Action, tone?: Tone): ResolvedAnimation {
   let totalMs = 0;
   const frames: ResolvedFrame[] = new Array(action.frames.length);
   const starts: number[] = new Array(action.frames.length);
@@ -108,7 +112,7 @@ function animationOf(action: Action): ResolvedAnimation {
       dy: frame.dy || 0,
     };
   }
-  return { id: action.id, frames, totalMs, starts };
+  return { id: action.id, tone, frames, totalMs, starts };
 }
 
 /** The animation a state plays when the artwork names nothing (and what the pen
@@ -121,7 +125,8 @@ const BLANK_ACTION: Action = {
   frames: [{ art: { rows: blankRows(FACE.size) } }],
 };
 
-function stateAnimations(art: Artwork): Record<StateName, ResolvedState> {
+function stateAnimations(art: Artwork, skinName: string): Record<StateName, ResolvedState> {
+  const tones = ACTION_TONES[skinName];
   const byId = new Map(art.actions.map((action) => [action.id, action]));
   const selection = (name: string): { actions: Action[]; key: string } | null => {
     const ids = art.states[name as StateName];
@@ -137,7 +142,10 @@ function stateAnimations(art: Artwork): Record<StateName, ResolvedState> {
   const idleSource = own ? own.actions : [BLANK_ACTION];
   const memo = new Map<string, ResolvedState>();
   const resolve = (actions: Action[]): ResolvedState => ({
-    animations: actions.map(animationOf),
+    animations: actions.map((action) => {
+      const tone = tones ? tones[action.id] : undefined;
+      return animationOf(action, tone);
+    }),
   });
   const lazily = (actions: Action[], key: string) => (): ResolvedState => {
     let hit = memo.get(key);
@@ -170,7 +178,7 @@ function buildSkin(name: string, art: Artwork): ResolvedSkin | null {
   return {
     name,
     palette: art.palette.slice(),
-    states: stateAnimations(art),
+    states: stateAnimations(art, name),
     canvasW: FACE.canvasW,
     canvasH: FACE.canvasH,
     baseY: FACE.baseY,
@@ -217,7 +225,8 @@ export function resolveActionSkin(
   return memoized(art, 'action|' + name + '|' + actionId, () => {
     const action = actionById(art, actionId);
     if (!action) return null;
-    const state: ResolvedState = { animations: [animationOf(action)] };
+    const tone = ACTION_TONES[name] ? ACTION_TONES[name][actionId] : undefined;
+    const state: ResolvedState = { animations: [animationOf(action, tone)] };
     const states = {} as Record<StateName, ResolvedState>;
     for (const stateName of STATE_NAMES) {
       Object.defineProperty(states, stateName, {
@@ -249,7 +258,7 @@ export function blankSkin(name: string): ResolvedSkin {
   hit = {
     name,
     palette: ['transparent'],
-    states: stateAnimations(EMPTY_ARTWORK),
+    states: stateAnimations(EMPTY_ARTWORK, name),
     canvasW: FACE.canvasW,
     canvasH: FACE.canvasH,
     baseY: FACE.baseY,

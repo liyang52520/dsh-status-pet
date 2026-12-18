@@ -1,55 +1,64 @@
-// The take channel: the dock leads, the popup follows.
+// take 频道：dock 领舞，弹窗跟随。
 //
-// The dock (LEADER) publishes the animation it is playing and the wall-clock
-// instant its cycle started on every tick.  The popup (FOLLOWER) reads that and
-// draws the same frame instead of rolling its own.  A follower whose state
-// differs from the leader's — the popup playing a reaction while the dock shows
-// the derived state — simply plays freely, and a leader that has been silent
-// for 250 ms (its tab hidden, its ticker stopped) is treated as absent.
+// 领舞方（dock）在 tick 时发布**此刻正在演的动作 id + 动作里的帧号**。 跟随方
+// （弹窗）拿同一份动作 + 帧号直接画，不再自己导演一遍。 这比旧的 `{动画下标,
+// 循环开始时刻}` 更结实：导演现在会退场、停顿、换场景，动画下标和「循环开始」
+// 已经不足以重建画面（同一动作可能正演在回程的第 2 帧）。 帧号就是画什么。
 //
-// One module-level mutable channel, so publishing costs no allocation per frame.
+// 状态不同的跟随方（弹窗正在喂食/抚摸/走路）不镜像，自己演。 leader 静默超过
+// `STALE_MS`（它所在的标签页隐藏、ticker 停了）就当作不在。 领舞的两次 tick 之间
+// 可以隔一整段乐句帧（最长 850ms）甚至一段停顿（≈1.3s），所以这个窗口必须比
+// 最长的一次间隔还长 —— 旧的 250ms 会在 leader 演到一半时误判它消失。
+//
+// 一个模块级可变频道，发布不分配内存。
 
 /** The leader's live take. */
 const BOOTH = {
   skinName: '',
   state: '',
-  animationIndex: 0,
-  cycleStart: 0,
+  actionId: '',
+  frameIndex: 0,
   at: 0,
 };
 
 /** A follower stops trusting the leader after this many ms of silence. */
-const STALE_MS = 250;
+const STALE_MS = 2000;
 
 export type LeadTake = {
-  animationIndex: number;
-  cycleStart: number;
+  actionId: string;
+  frameIndex: number;
 };
 
-/** 复用的 take 对象。 这个值每次 tick 都要被读一次，而调用方（surface）拿到就**当场**
- *  用完（同步喂给 reducer），所以一个模块级的可变对象是安全的 —— 每帧新建一个
- *  `{animationIndex, cycleStart}` 是纯粹的 GC 压力。 契约：调用方不得把它存起来。 */
-const TAKE: LeadTake = { animationIndex: 0, cycleStart: 0 };
+/** 复用的 take 对象。 调用方拿到就**当场**用完（同步喂给 reducer），不要存它。 */
+const TAKE: LeadTake = { actionId: '', frameIndex: 0 };
 
-/** Call this from a LEADER every tick. */
-export function publish(skinName: string, state: string, animationIndex: number, cycleStart: number, now: number): void {
+/** Call this from a LEADER every tick.  `state` 是正在演的状态（退场期间可能是
+ *  旧的那一个），不是输入状态。 */
+export function publish(
+  skinName: string,
+  state: string,
+  actionId: string,
+  frameIndex: number,
+  now: number,
+): void {
   BOOTH.skinName = skinName;
   BOOTH.state = state;
-  BOOTH.animationIndex = animationIndex;
-  BOOTH.cycleStart = cycleStart;
+  BOOTH.actionId = actionId;
+  BOOTH.frameIndex = frameIndex;
   BOOTH.at = now;
 }
 
 /** Ask for the leader's take.  Returns null when the follower is showing a
- *  different state of a different skin, or when the leader is stale.
+ *  different state of a different skin, when the leader named no action, or
+ *  when the leader is stale.
  *
  *  The returned value is a SHARED, reused object (see TAKE): read it now, do not
  *  retain it. */
-export function leadTake(skinName: string, state: string, animationCount: number, now: number): LeadTake | null {
+export function leadTake(skinName: string, state: string, now: number): LeadTake | null {
   if (BOOTH.skinName !== skinName || BOOTH.state !== state) return null;
+  if (!BOOTH.actionId) return null;
   if (now - BOOTH.at > STALE_MS) return null;
-  const index = ((BOOTH.animationIndex % animationCount) + animationCount) % animationCount;
-  TAKE.animationIndex = index;
-  TAKE.cycleStart = BOOTH.cycleStart;
+  TAKE.actionId = BOOTH.actionId;
+  TAKE.frameIndex = BOOTH.frameIndex;
   return TAKE;
 }

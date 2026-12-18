@@ -68,6 +68,12 @@ export const THEME = [
   // 仪表：墨色的填充 + 液晶暗纹的轨道。 刻意**不跟状态染色** —— 屏上另有一行真话
   // （信息页），两种颜色混起来就分不清"她饿了"和"你被拦住了"。
   '.status-pet-tama-hud{display:flex;gap:6px;align-items:center;}',
+  // 饱食那条仪表是**按钮**（C 让给游戏之后，喂饭的入口挪到了她的肚子上）。
+  // 它自己不加内边距、不加底色：看上去仍然是一条仪表，只是鼠标过去会变手型、
+  // 键盘 Tab 过去有一圈焦点环 —— "能按"这件事不该靠一块色块喊出来。
+  '.status-pet-tama-meter-slot{display:flex;align-items:center;flex:1 1 auto;min-width:0;border-radius:3px;cursor:pointer;}',
+  '.status-pet-tama-meter-slot:hover .status-pet-tama-meter-fill{background:#2f3a18;}',
+  '.status-pet-tama-meter-slot:focus-visible{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px;}',
   '.status-pet-tama-meter{display:flex;align-items:center;gap:3px;flex:1 1 auto;min-width:0;}',
   '.status-pet-tama-meter-label{flex:none;font-size:9px;line-height:11px;color:#3c4a1c;}',
   '.status-pet-tama-meter-track{flex:1 1 auto;min-width:0;height:4px;border-radius:2px;background:rgba(60,74,28,.26);overflow:hidden;}',
@@ -94,6 +100,20 @@ export const THEME = [
   '.status-pet-tama-stage.info::after{display:none;}',
   // 信息页翻开时把宠物藏起来（仍然占位，舞台高度不变）。
   '.status-pet-tama-petwrap.hidden{visibility:hidden;}',
+  // 游戏页：整块舞台交给一块 canvas（逻辑尺寸 = 舞台的 CSS 尺寸，backing store 是它的
+  // 4 倍整数倍）。 画布自己**透明** —— 液晶的绿底和扫描线在它下面，只有画了东西的像素
+  // 才有墨，所以游戏画面和这块屏是同一块屏，不是贴上去的一张图。
+  //
+  // `image-rendering:pixelated` 和 surface.ts 里那条规矩一样：像素画只能整数倍放大。
+  // 画布的宽高由 platform/game.ts 按量出来的舞台宽度写（它独占这两个属性 + style）。
+  '.status-pet-tama-game{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;justify-content:center;cursor:pointer;}',
+  '.status-pet-tama-game-canvas{display:block;image-rendering:pixelated;pointer-events:none;}',
+  // 提示：开局一句、撞死两句。 它压在**天空**那一条上（画面最上面 ~12px），不是压在
+  // 恐龙身上 —— 它挡住的只是云。 每句带一块液晶绿底的垫片：直接压在像素上，9px 的字
+  // 读不出来。 点它同样是跳：整个 `.status-pet-tama-game` 都是那颗键。
+  '.status-pet-tama-game-hint{position:absolute;left:0;right:0;top:2px;z-index:3;display:flex;flex-direction:column;align-items:center;gap:1px;pointer-events:none;font-size:9px;line-height:11px;color:#2f3a18;text-align:center;}',
+  '.status-pet-tama-game-hint i{display:block;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:3px;background:rgba(173,192,109,.88);box-shadow:0 0 0 1px rgba(173,192,109,.88);font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+  '.status-pet-tama-game-hint.over i{font-weight:600;}',
   // 信息页：**盖住宠物那一片**（B 是"翻页"，不是并排显示），而它自己**没有底色** ——
   // 宠物已经被藏起来，字就直接落在液晶本身的那层渐变和扫描线上。 早先这里铺了一层
   // 自己的渐变，于是屏幕中间出现一块更亮的矩形：渐变是按各自盒子算的，覆盖层总要从

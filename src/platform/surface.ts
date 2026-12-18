@@ -270,7 +270,7 @@ export function startSurface(
     if (!animations || !animations.length) return Infinity;
 
     const mirrored = role === 'follow'
-      ? leadTake(active.name, currentState, animations.length, now)
+      ? leadTake(active.name, currentState, now)
       : null;
 
     tickInput.now = now;
@@ -281,18 +281,14 @@ export function startSurface(
     const result = stepPlayback(tickInput, playback, tickResult);
 
     if (role === 'lead') {
-      publish(active.name, currentState, result.animationIndex, result.cycleStart, now);
+      publish(active.name, result.state, result.actionId || '', result.frameIndex, now);
     }
 
     // Report a ROLL, not a tick: the owner re-renders (it holds the tone), and
-    // an animation is held for several plays, so this fires every few seconds.
-    if (onAction) {
-      const action = animations[result.animationIndex % animations.length];
-      const actionId = action && action.id ? action.id : null;
-      if (actionId && actionId !== reportedActionId) {
-        reportedActionId = actionId;
-        onAction(actionId);
-      }
+    // an action is held for several phrases, so this fires every few seconds.
+    if (onAction && result.actionId && result.actionId !== reportedActionId) {
+      reportedActionId = result.actionId;
+      onAction(result.actionId);
     }
 
     // 下一次唤醒：画面自己的节奏；跟随方还要保证不超过 LEAD_CHECK_MS —— 否则
@@ -313,7 +309,7 @@ export function startSurface(
     const bh = bitmap ? bitmap.height : frame.sprite.h * scale;
 
     // 只清「上一次画上去的那块」和「这一次要画的那块」——精确的脏矩形，不是整幅。
-    // 冻结 catalog 里没有任何一帧用到 dx/dy 也没有 prop（424/424 实测），所以这里
+    // 冻结 catalog 里没有任何一帧用到 dx/dy 也没有 prop（428/428 实测），所以这里
     // 的矩形就是位图矩形本身；`drawSprite` 的 prop 路径也画在同一张位图里。
     if (drawnW > 0 && drawnH > 0) ctx.clearRect(drawnDx, drawnDy, drawnW, drawnH);
     if (drawnDx !== dx || drawnDy !== dy || drawnW !== bw || drawnH !== bh) {

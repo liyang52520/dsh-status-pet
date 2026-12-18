@@ -26,12 +26,19 @@ export const zh = {
   // 后者是工作台的那根轴。 各留各的键，改一个不会顺手改掉另一个。
   'tama.key.pet': '抚摸',
   'tama.key.status': '状态',
-  'tama.key.feed': '喂食',
+  'tama.key.game': '游戏',
   'tama.meter.full': '饱食',
   'tama.meter.joy': '心情',
+  /** 喂饭的入口（C 让给游戏之后，饱食那条仪表就是按钮）。 */
+  'tama.feed': '喂她',
   /** 仪表的 hover 说明 —— 低于阈值时才有意义。 */
-  'tama.hungry': '她饿了 —— 按 C 喂她',
+  'tama.hungry': '她饿了 —— 点一下这条喂她',
   'tama.lonely': '她有点闷 —— 按 A 摸摸她',
+  /** 游戏页：开局提示、撞死提示、画布的无障碍名字。 */
+  'tama.game.start': '空格 / 点屏幕 起跳',
+  'tama.game.over': '撞上了 · {score} 分',
+  'tama.game.best': '最高 {best} · 再按一下',
+  'tama.game.label': '小恐龙跳障碍：空格或点屏幕起跳',
   /** 信息页第二行：此刻在演的动作（catalog 里的动作名）。 */
   'tama.playing': '在演：{name}',
   'tama.playingNone': '此刻没有动作',

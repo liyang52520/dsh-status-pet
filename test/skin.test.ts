@@ -321,6 +321,7 @@ test('storage', async (t) => {
       skin: 'whale-chan',
       assignments: { 'whale-chan': { tool: ['a1'] } },
       care: { full: 60, fullAt: 1000 },
+      game: { best: 42 },
       // 老版本写的两个键：不再是 schema 的一部分，读出来也**没人认领**
       // （skin/display.ts 整个删掉了，状态栏只演动画）。
       dockText: 'left',
@@ -331,6 +332,7 @@ test('storage', async (t) => {
     assert.equal(doc.skin, 'whale-chan');
     assert.deepEqual(doc.assignments?.['whale-chan']?.tool, ['a1']);
     assert.deepEqual(doc.care, { full: 60, fullAt: 1000 });
+    assert.deepEqual(doc.game, { best: 42 }, 'the game record rides in the same document');
     // 那两个键既不进类型、也没有任何读者（skin/display.ts 已删）。 它们会原样留在
     // JSON 里（写入是"合并补丁"，从不重建整份文档），这没有代价 —— 只是没人看。
   });

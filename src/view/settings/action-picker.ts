@@ -5,14 +5,12 @@
 // pixel animations are recognised by eye.  ↑/↓ move the highlight, Enter picks,
 // Esc closes.
 
-import { React, h, useDismissOnOutsidePointer } from '../../platform/deps.ts';
+import { React, h } from '../../platform/deps.ts';
 import type { ActionInfo } from '../../skin/library.ts';
 import { translatorOrFallback } from '../../labels/index.ts';
 import type { Translator } from '../../labels/index.ts';
 import { ActionThumb } from './action-thumb.ts';
-
-/** 弹窗 primitive 缺席时的替身：让 hook 无条件被调用。 */
-const NO_DISMISS = (): void => {};
+import { useDismissOnOutsidePointer } from '../dock/anchor.ts';
 
 export function ActionPicker(props: {
   t?: Translator;
@@ -27,9 +25,9 @@ export function ActionPicker(props: {
   const [hi, setHi] = React.useState(0);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const panelRef = React.useRef<HTMLDivElement | null>(null);
-  // 无条件调用（primitive 缺席时用 no-op 替身），条件式 hook 调用是规则违反。
-  const dismissOnOutside = useDismissOnOutsidePointer || NO_DISMISS;
-  dismissOnOutside(rootRef, open, setOpen, panelRef);
+  // 本插件自己的实现（view/dock/anchor.ts），不再依赖宿主的 primitives —— 那个包
+  // 在升级中删过导出，条件式 hook 调用本身也是规则违反。
+  useDismissOnOutsidePointer(rootRef, open, setOpen, panelRef);
   // The listbox and its options need stable ids so the input can point at the
   // highlighted one with `aria-activedescendant` — arrow keys move a CSS class,
   // and a class is invisible to assistive tech.

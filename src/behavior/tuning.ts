@@ -9,21 +9,42 @@ export const TUNING = {
   /** How long after the last activity the pet falls asleep. */
   sleepAfterMs: 60_000,
   /**
-   * Below this dwell, a state change switches the ARTWORK but keeps the
-   * playback phase.  `think` / `stream` / `tool` flap while a tool call's
-   * arguments stream in, and restarting the cycle at frame 0 on every flap
-   * played only the first frame — a twitch instead of an animation.
+   * 新状态至少稳定这么久才值得提交（导演会与 `stateSettleMs` 取大 —— 见
+   * player/timeline.ts 的 `settleMsOf`）。 `think` / `stream` / `tool` 会随着
+   * 工具参数逐 token 到达而来回跳，这条就是「别为一次一闪而过的状态换动作」的下限。
+   * 目前 `stateSettleMs`（240）高于它，所以真正的节奏由那个参数决定。
    */
   stateMinDwellMs: 150,
   /**
-   * How many whole plays of one animation are held before the player rolls the
-   * state's next one.  A many-action state (idle carries 61) re-rolled every
-   * cycle changed activity every couple of seconds; a hold makes it read as a
-   * pet doing something for a while.  A state CHANGE ignores the hold.
+   * 一个动作连演多少遍（乐句）才换下一个。 一遍就是一次完整的 ping-pong
+   * 表演（见 player/phrase.ts），约 2.1–3.9 s，所以 2 遍 ≈ 6–9 s 一个动作 ——
+   * 比旧的逐循环重掷从容得多，又不会让一个动作演到让人以为卡住了。
    */
-  minPlays: 3,
-  /** Up to this many extra plays, drawn at random, so the rhythm is not metronomic. */
-  playJitter: 2,
+  minPlays: 2,
+  /** 最多再随机多演几遍，节奏才不机械。 */
+  playJitter: 1,
+  /** 一段乐句把最高点（正序最后一帧）多停多久，占该帧时长的比例。 */
+  phrasePeakHold: 0.15,
+  /** 回程每一帧的时长占正序该帧的比例：回去比去的时候稍慢，像收势。 */
+  phraseReturnRate: 0.8,
+  /** 乐句最后落回中性帧后，再停留多久（ms）才进入「两拍之间」的停顿。 */
+  phraseNeutralMs: 180,
+  /** 两个动作之间的中性停顿（ms，含端点）。 她站在那儿呼吸，而不是立刻切。 */
+  phraseRestMs: [320, 1000] as const,
+  /**
+   * 状态切换的稳定期（ms）：新状态必须先稳定这么久才值得为它换动作，否则
+   * think / stream / tool 这种在流式输出中来回跳的状态会把她甩成抽搐。
+   * 紧急状态（等你回答 / 出错 / 被摸）不受这条约束。
+   */
+  stateSettleMs: 240,
+  /** 普通状态切换前，退场时每一帧的时长（ms）。 从当前姿势逐帧倒回中性帧。 */
+  outroStepMs: 140,
+  /** 紧急状态退场更快，但仍有退场动作，不做硬切。 */
+  urgentOutroStepMs: 80,
+  /** 近期不重复的动作数：在这个窗口里的动作不会再被抽到（有别的可选时）。 */
+  actionRecentWindow: 8,
+  /** 同一音区的场景持续几个动作（含端点）。 场景把相邻动作串成一个主题。 */
+  sceneActions: [3, 5] as const,
   /**
    * How long one speech line is held before the player draws the state's next
    * one.  Deliberately its own knob: an animation cycle is 1.2–3.4 s and text

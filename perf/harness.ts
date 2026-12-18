@@ -13,13 +13,12 @@
 //
 // Nothing in here is imported by src/, and nothing here mutates src/.
 
-import { cycleMsOf } from '../src/skin/resolve.ts';
-import type { ResolvedAnimation, ResolvedSkin } from '../src/skin/resolve.ts';
-import { stepPlayback } from '../src/player/timeline.ts';
+import { stepPlayback, createPlayback } from '../src/player/timeline.ts';
 import type { PlaybackState, TickResult } from '../src/player/timeline.ts';
 import type { AnimationPolicy } from '../src/player/rotation.ts';
 import type { StateName } from '../src/behavior/vocabulary.ts';
 import { FACE } from '../src/skin/geometry.ts';
+import type { ResolvedAnimation, ResolvedSkin } from '../src/skin/resolve.ts';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // the frozen Scheduler contract (mirrored so the bench compiles before task-1)
@@ -388,7 +387,7 @@ export class SimSurface {
     this.policy = policy;
     this.minDwellMs = minDwellMs;
     this.reduced = reduced;
-    this.playback = { stateName: '', stateSince: Number.NEGATIVE_INFINITY, cycleStart: startAt, rotation: { index: 0, playsRemaining: 0 } };
+    this.playback = createPlayback(startAt);
     this.counters = { reducerCalls: 0, paints: 0, clears: 0 };
     this.drawnSprite = null;
     this.drawnDx = NaN;
@@ -421,68 +420,15 @@ export class SimSurface {
     const dx = this.padX + frame.dx;
     const dy = this.baseY + frame.dy;
     if (frame.sprite === this.drawnSprite && dx === this.drawnDx && dy === this.drawnDy) {
-      return this.nextChange(now, animations, result);
+      return result.nextChangeMs;
     }
     this.counters.paints++;
     this.counters.clears++;
     this.drawnSprite = frame.sprite;
     this.drawnDx = dx;
     this.drawnDy = dy;
-    return this.nextChange(now, animations, result);
+    return result.nextChangeMs;
   }
-
-  /** The real value once the module declares it; the contract's equivalent before. */
-  private nextChange(now: number, animations: ResolvedAnimation[], result: TickResult): number {
-    const declared = (result as { nextChangeMs?: number }).nextChangeMs;
-    if (typeof declared === 'number') return declared;
-    return nextChangeFallback({ now, animations, result, reduced: this.reduced });
-  }
-}
-
-export interface NextChangeArgs {
-  now: number;
-  animations: ResolvedAnimation[];
-  result: TickResult;
-  reduced: boolean;
-}
-
-/** The `nextChangeMs` contract, written out independently of src/ so the bench
- *  can run against a revision that predates it.  Mirrors the settled rule in
- *  `player/timeline.ts`:
- *
- *    · reduced motion, or a one-frame animation  → the end of the current cycle
- *      (the picture inside a cycle cannot change, but the ROTATION still
- *      advances at each cycle end, and that is what the dock listens to);
- *    · otherwise                                 → the next frame boundary inside
- *      the current cycle.
- *
- *  **Never skip a whole hold.**  Tried: a one-frame animation looks like it can
- *  sleep until its hold expires, but `advanceAnimation` only decrements
- *  `playsRemaining` when a cycle ends — skipping the wraps in between stretches
- *  the hold (and the action-report rhythm) roughly 2×.  That is a real
- *  behavioural change, and it only shows up under reduced motion (the catalog
- *  has no one-frame action). */
-export function nextChangeFallback(args: NextChangeArgs): number {
-  const { now, animations, result, reduced } = args;
-  const count = animations.length;
-  if (!count) return Infinity;
-  const animation = animations[((result.animationIndex % count) + count) % count];
-  const total = cycleMsOf(animation);
-  if (!(total > 0)) return Infinity;
-  let elapsed = now - result.cycleStart;
-  if (elapsed >= total) elapsed %= total;
-  if (reduced || animation.frames.length <= 1) return total - elapsed;
-  let cum = 0;
-  for (let i = 0; i < animation.frames.length; i++) {
-    cum += animation.frames[i].ms;
-    if (cum > elapsed) {
-      const delay = cum - elapsed;
-      // A boundary an epsilon ahead of `now` must mean "next frame now", not a
-      // negative sleep.
-      return delay > 0 ? delay : 0;
-    }
-  }
-  return total - elapsed;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

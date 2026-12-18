@@ -249,22 +249,39 @@ test('surface: a redraw leaves no ghost — the canvas equals a full-clear + dra
   assert.equal(at(h.canvas, PAD + 8, BASE), 1, 'and the moved frame is where it declares');
 });
 
-test('surface: a state change repaints on the next frame (the wake contract)', (t) => {
-  const h = mount(t, SKIN, { state: 'idle' });
+test('surface: a state change waits for the settle, then repaints (the wake contract)', (t) => {
+  const h = mount(t, SKIN, { state: 'tool' });
   h.at(16);
-  assert.equal(at(h.canvas, PAD, BASE), 2, 'idle draws the green frame');
-
-  // The state moves and the owner wakes the ticker — one frame later the new state
-  // is on screen.  (pet-canvas's state effect does exactly this; without the wake
-  // the deadline clock would still be asleep until the old animation was due.)
-  h.state.current = 'tool';
-  h.handle.wake();
-  h.at(32);
   assert.deepEqual(
     Array.from(h.canvas.ctx.pixels),
     oneBlock(h.canvas, PAD, BASE, 1),
-    'the tool state draws its red block, and the green one is gone',
+    'tool draws its red block',
   );
+
+  // The state moves and the owner wakes the ticker.  The director adopts the new
+  // state only after `stateSettleMs` (240 ms) — a think/stream/tool flap must not
+  // turn her into a twitch.  (pet-canvas's state effect calls handle.wake().)
+  h.state.current = 'idle';
+  h.handle.wake();
+  h.at(132);
+  assert.deepEqual(
+    Array.from(h.canvas.ctx.pixels),
+    oneBlock(h.canvas, PAD, BASE, 1),
+    'one frame after the wake the old state is still on screen',
+  );
+
+  h.at(280);
+  assert.deepEqual(
+    Array.from(h.canvas.ctx.pixels),
+    oneBlock(h.canvas, PAD, BASE, 1),
+    'and it stays until the settle has elapsed (the phrase ended into a rest first)',
+  );
+
+  h.at(372);
+  // idle's first frame is the green TOP half — the red block must be gone entirely.
+  assert.equal(at(h.canvas, PAD, BASE), 2, 'after the settle the green frame is on screen');
+  assert.equal(at(h.canvas, PAD, BASE + 2), 0, 'the green frame is only its top half');
+  assert.equal(at(h.canvas, PAD + 1, BASE + 3), 0, 'and the red block is gone');
 });
 
 test('surface: with no skin there is nothing to draw, and the ticker parks', (t) => {
@@ -302,11 +319,11 @@ test('surface: reduced motion paints the first frame and then never moves', (t) 
   assert.deepEqual(Array.from(h.canvas.ctx.pixels), before, 'twenty frame boundaries later, the same pixels');
 });
 
-test('surface: a rotation roll reports its action on a roll, not every frame', (t) => {
+test('surface: onAction fires on an action CHANGE, not every frame', (t) => {
   const actions: string[] = [];
   const h = mount(t, SKIN, { onAction: (id) => actions.push(id) });
   for (let i = 1; i <= 40; i++) h.at(16 * i);
-  assert.ok(actions.length >= 1, 'the roll is reported');
-  assert.ok(actions.length <= 12, `but not once per frame (${actions.length} reports in 4s)`);
-  assert.ok(actions.every((id) => id === 'green'), 'and it names the action that is playing');
+  // The fixture's idle state has exactly ONE action, so the director never rolls
+  // anything new: one report at the first paint, then silence.
+  assert.deepEqual(actions, ['green'], 'the playing action is reported exactly once');
 });

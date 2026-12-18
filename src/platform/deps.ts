@@ -4,27 +4,31 @@
 // factory receives `require` and funnels the instances here.  Tests inject
 // stubs through the same function.
 //
-// The web shell seeds react-dom and the design-system primitives as static
-// modules, so these requires resolve synchronously.  `Tooltip` is the same
-// instant tooltip the host's "context used" meter uses; the two popup hooks
-// plus react-dom's `createPortal` are exactly what that meter's click-to-open
-// panel is built from.  React itself is mandatory (a clear throw at init beats
-// a mysterious null later); the design-system pieces are guarded — a host
-// without them degrades to a native `title` tooltip and no popup.
+// WHAT THIS PLUGIN ACTUALLY NEEDS FROM THE HOST
+// ---------------------------------------------
+//   react          MANDATORY — a clear throw at init beats a mysterious null later.
+//   react-dom      `createPortal`, for the panel that must escape the dock's
+//                  clipping/stacking context.  A host without it has no popup.
+//   primitives     OPTIONAL, and only for `Tooltip`.  A host without it degrades
+//                  to a native `title` tooltip.
+//
+// The popup's POSITIONING and its OUTSIDE-DISMISSAL used to come from the
+// primitives package too (`useAnchoredPosition` / `useDismissOnOutsidePointer`).
+// They live in `view/dock/anchor.ts` now, because DSH 0.2.2-alpha.2 removed the
+// first of them outright (upgrade guide `css-anchored-menus`) and 0.3.0-rc.4 no
+// longer exports it.  Gating `POPUP_OK` on that hook is exactly what broke the
+// click after the upgrade: the flag went false, so the pill fell through to a
+// plain `petted` reaction and the machine never opened.  A host helper moving
+// must never be able to disable the popup again — the two mechanisms are this
+// plugin's own code and have no host requirement at all.
+//
+// `POPUP_OK` is therefore now "can this host portal a panel": `createPortal`
+// plus React.  Everything else the popup draws is plain DOM.
 
 import type * as ReactNS from 'react';
 
 export type ReactInstance = typeof ReactNS;
 export type RequireFn = (spec: string) => any;
-
-export interface AnchoredPositionOptions {
-  open: boolean;
-  anchorRef: { current: Element | null };
-  panelRef: { current: HTMLElement | null };
-  side: string;
-  gap: number;
-  margin: number;
-}
 
 export let React: ReactInstance = null as unknown as ReactInstance;
 /** The host's own `createElement`, TYPED as such: a component's props are
@@ -37,9 +41,8 @@ export let h: CreateElement = null as unknown as CreateElement;
 export type ReactNode = ReactNS.ReactNode;
 export let Tooltip: any = null;
 export let createPortal: ((el: ReactNS.ReactNode, target: Element) => ReactNS.ReactNode) | null = null;
-export let useAnchoredPosition: ((opts: AnchoredPositionOptions) => Record<string, unknown> | null) | null = null;
-export let useDismissOnOutsidePointer: ((rootRef: unknown, open: boolean, setOpen: (v: boolean) => void, panelRef: unknown) => void) | null = null;
 
+/** True when this host can host the click popup at all.  Frozen after `initHostDeps`. */
 export let POPUP_OK = false;
 
 function tryRequire(require: RequireFn, spec: string): any {
@@ -47,7 +50,10 @@ function tryRequire(require: RequireFn, spec: string): any {
 }
 
 export function initHostDeps(require: RequireFn): void {
-  const react = require('react');
+  // `require('react')` itself can throw (the loader reports "not provided"), so
+  // it goes through the same guarded path: the caller must see the message
+  // below, not the loader's generic miss.
+  const react = tryRequire(require, 'react');
   if (!react || typeof react.createElement !== 'function') {
     throw new Error('status-pet: the host did not provide react — cannot initialise');
   }
@@ -56,8 +62,8 @@ export function initHostDeps(require: RequireFn): void {
   const primitives = tryRequire(require, '@deepseek-ai/dsh-client-ui-primitives');
   const reactDom = tryRequire(require, 'react-dom');
   Tooltip = primitives && primitives.Tooltip ? primitives.Tooltip : null;
-  useAnchoredPosition = primitives && primitives.useAnchoredPosition ? primitives.useAnchoredPosition : null;
-  useDismissOnOutsidePointer = primitives && primitives.useDismissOnOutsidePointer ? primitives.useDismissOnOutsidePointer : null;
   createPortal = reactDom && reactDom.createPortal ? reactDom.createPortal : null;
-  POPUP_OK = !!(Tooltip && createPortal && useAnchoredPosition && useDismissOnOutsidePointer);
+  // NOT gated on any primitives export: see the header.  Only `react-dom` can
+  // legitimately deny the popup.
+  POPUP_OK = !!(createPortal && typeof React.useState === 'function');
 }

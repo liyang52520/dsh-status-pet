@@ -1,17 +1,20 @@
-// The playback policy: `stepPlayback` (src/player/timeline.ts) and the rotation
-// policy (src/player/rotation.ts).  Both are pure and DOM-free, so they are
-// driven here by hand with a fake clock and hand-built animations.
+// 导演（src/player/timeline.ts）与停留策略（src/player/rotation.ts）的纯逻辑单测。
+//
+// 这里刻意**不**用真实 catalog：手搭两三个动作就足以把语义钉死 —— 乐句怎么往返、
+// 状态切换怎么稳定/退场、动作怎么不重样、限期怎么报。 全部用手摇时间驱动。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createPlayback, stepPlayback } from '../src/player/timeline.ts';
-import type { PlaybackState, TickInput } from '../src/player/timeline.ts';
-import { advanceAnimation, playsFor, rollAnimation, startAnimation } from '../src/player/rotation.ts';
-import type { AnimationPolicy, AnimationRotation } from '../src/player/rotation.ts';
+import type { PlaybackState, TickInput, TickResult } from '../src/player/timeline.ts';
+import { playsFor } from '../src/player/rotation.ts';
+import type { AnimationPolicy } from '../src/player/rotation.ts';
+import { phraseOf } from '../src/player/phrase.ts';
 import { cycleMsOf } from '../src/skin/resolve.ts';
 import type { ResolvedAnimation, ResolvedFrame } from '../src/skin/resolve.ts';
 import type { Sprite } from '../src/skin/model.ts';
+import type { Tone } from '../src/behavior/vocabulary.ts';
 
 // A sprite is only ever handed back to a canvas; the reducer never reads it.
 const SPRITE = { w: 1, h: 1, px: new Uint8Array(1), dx: 0, dy: 0 } as unknown as Sprite;
@@ -20,15 +23,23 @@ function frame(ms: number): ResolvedFrame {
   return { ms, sprite: SPRITE, dx: 0, dy: 0 };
 }
 
-function anim(msList: number[], id?: string): ResolvedAnimation {
-  return { id, frames: msList.map(frame) };
+function anim(msList: number[], id?: string, tone?: Tone): ResolvedAnimation {
+  return { id, tone, frames: msList.map(frame) };
 }
 
-/** A policy that re-rolls on every cycle, so a single-animation state is fully
- *  deterministic even though `stepPlayback` uses the real `Math.random`. */
+/** 一遍乐句就换动作：单动画时完全确定。 */
 const ONE_PLAY: AnimationPolicy = { minPlays: 1, jitter: 0 };
 
-function tick(p: PlaybackState, over: Partial<TickInput> = {}) {
+/** 确定性伪随机（跨机器可复现）。 */
+function seeded(seed = 1): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0x1_0000_0000;
+  };
+}
+
+function tick(p: PlaybackState, over: Partial<TickInput> = {}): TickResult {
   return stepPlayback(
     {
       now: 0,
@@ -43,117 +54,324 @@ function tick(p: PlaybackState, over: Partial<TickInput> = {}) {
   );
 }
 
-test('stepPlayback: elapsed ms walks the frames (half-open [start, end) windows)', () => {
-  const a = anim([100, 200, 300]);
+/** 只在导演自己报出来的「下一次需要我」的时刻推进 —— 和真实限期时钟同构。 */
+function drive(
+  animations: ResolvedAnimation[],
+  state: string,
+  until: number,
+  opts: {
+    policy?: AnimationPolicy;
+    reduced?: boolean;
+    seed?: number;
+  } = {},
+) {
+  const random = seeded(opts.seed ?? 1);
   const p = createPlayback(0);
-  const at = (now: number) => tick(p, { now, animations: [a] }).frame;
+  const steps: { t: number; state: string; actionId: string | null; animationIndex: number; frameIndex: number }[] = [];
+  let t = 0;
+  let guard = 0;
+  while (t <= until && guard++ < 100_000) {
+    const r = stepPlayback(
+      {
+        now: t,
+        state,
+        animations,
+        minDwellMs: 150,
+        reduced: opts.reduced ?? false,
+        policy: opts.policy ?? ONE_PLAY,
+        random,
+        mirror: null,
+      },
+      p,
+    );
+    steps.push({
+      t,
+      state: r.state,
+      actionId: r.actionId,
+      animationIndex: r.animationIndex,
+      frameIndex: r.frameIndex,
+    });
+    if (r.nextChangeMs === Infinity) break;
+    t += r.nextChangeMs > 0 ? r.nextChangeMs : 1;
+  }
+  return { steps, p };
+}
 
+test('phrase: one play walks 0→1→2→1→0, so it starts AND ends on the neutral frame', () => {
+  const a = anim([100, 200, 300]);
+  const list = [a];
+  const p = createPlayback(0);
+  const at = (now: number) => tick(p, { now, animations: list }).frame;
+
+  // keys [0,1,2,1,0] at [0,100,300,645,805); total 1065.
   assert.equal(at(0), a.frames[0]);
   assert.equal(at(99), a.frames[0]);
-  assert.equal(at(100), a.frames[1], 'a frame boundary belongs to the NEXT frame');
+  assert.equal(at(100), a.frames[1], 'a frame boundary belongs to the NEXT key');
   assert.equal(at(299), a.frames[1]);
   assert.equal(at(300), a.frames[2]);
-  assert.equal(at(599), a.frames[2]);
+  assert.equal(at(644), a.frames[2], 'the peak frame is held a little longer');
+  assert.equal(at(645), a.frames[1], 'the return trip starts after the peak hold');
+  assert.equal(at(804), a.frames[1]);
+  assert.equal(at(805), a.frames[0]);
+  assert.equal(at(1064), a.frames[0], 'and it settles on frame 0, not frame N−1');
+  assert.equal(at(1065), a.frames[0], 'one play is over: rest also stands on frame 0');
 });
 
-test('stepPlayback: a state change restarts the cycle only after minDwellMs', () => {
-  const a = anim([400, 400]); // one animation ⇒ the rotation index is not random
+test('phrase: a real animation memoizes its shape, and every shape starts/ends at key 0', () => {
+  const a = anim([120, 380]);
+  const shape = phraseOf(a);
+  assert.equal(shape.keys[0], 0);
+  assert.equal(shape.keys[shape.keys.length - 1], 0);
+  assert.equal(phraseOf(a), shape, 'cached on the animation object');
+  assert.ok(shape.total > 500, 'the return trip and the neutral beat make it longer than one pass');
+});
+
+test('stepPlayback: the first tick commits the state instead of waiting for the settle', () => {
   const p = createPlayback(0);
-
-  assert.equal(tick(p, { now: 0, state: 'idle', animations: [a] }).cycleStart, 0);
-
-  // A flap INSIDE the dwell keeps the phase: cycleStart does not move.
-  const flapped = tick(p, { now: 100, state: 'think', animations: [a] });
-  assert.equal(flapped.cycleStart, 0);
-  assert.equal(flapped.frame, a.frames[0]);
-  assert.equal(p.cycleStart, 0);
-  assert.equal(p.stateName, 'think', 'the state itself is adopted immediately');
-
-  const flappedAgain = tick(p, { now: 200, state: 'stream', animations: [a] });
-  assert.equal(flappedAgain.cycleStart, 0);
-
-  // Past the dwell the cycle restarts from this instant.
-  const settled = tick(p, { now: 500, state: 'done', animations: [a] });
-  assert.equal(settled.cycleStart, 500);
-  assert.equal(settled.frame, a.frames[0]);
-  assert.equal(p.cycleStart, 500);
+  const first = tick(p, { now: 0, state: 'idle', animations: [anim([400, 400], 'wave')] });
+  assert.equal(first.state, 'idle');
+  assert.equal(first.actionId, 'wave');
+  assert.equal(first.frameIndex, 0);
+  assert.equal(first.animationIndex, 0);
+  assert.equal(p.stateName, 'idle');
+  assert.equal(p.stateSince, 0);
 });
 
-test('stepPlayback: the first tick is a state change from nowhere', () => {
-  const p = createPlayback(1234);
-  assert.equal(p.stateName, '');
-  assert.equal(p.cycleStart, 1234);
-  // `stateSince` starts at -Infinity, so the very first tick always restarts.
-  const first = tick(p, { now: 5000, state: 'idle', animations: [anim([400, 400])] });
-  assert.equal(first.cycleStart, 5000);
-});
-
-test('stepPlayback: wrapping a cycle advances the rotation and restarts at now', () => {
-  const a = anim([100, 100, 100]); // 300 ms per play
+test('stepPlayback: a new state waits stateSettleMs, then exits through the neutral frame', () => {
+  const a = anim([300, 300, 300], 'wave');
+  const list = [a];
   const p = createPlayback(0);
-  tick(p, { now: 0, animations: [a] });
-  assert.equal(p.rotation.playsRemaining, 0);
+  const at = (now: number, state: string) => stepPlayback(
+    { now, state, animations: list, minDwellMs: 150, reduced: false, policy: ONE_PLAY, mirror: null },
+    p,
+  );
 
-  const wrapped = tick(p, { now: 300, animations: [a] });
-  assert.equal(wrapped.cycleStart, 300);
-  assert.equal(wrapped.frame, a.frames[0]);
-  assert.equal(wrapped.animationIndex, 0, 'one animation ⇒ always index 0');
+  at(0, 'idle');
+  // Frame index 1, mid-phrase.  A non-urgent state change must NOT cut here.
+  assert.equal(at(500, 'tool').state, 'idle');
+  assert.equal(p.pendingState, 'tool');
+  // …and it keeps playing the old action while the new state settles.
+  at(739, 'tool');
+  assert.equal(p.stateName, 'idle');
+  assert.equal(p.mode, 'play');
+
+  // Settle (240 ms after the first tick that saw it) → rewind one frame at a time.
+  const out = at(740, 'tool');
+  assert.equal(out.state, 'idle');
+  assert.equal(out.frameIndex, 1, 'the outro starts by stepping back to the previous frame');
+  assert.equal(p.mode, 'outro');
+  assert.equal(at(880, 'tool').frameIndex, 0);
+  assert.equal(at(1019, 'tool').state, 'idle', 'the outro is still finishing');
+
+  const done = at(1020, 'tool');
+  assert.equal(done.state, 'tool', 'only now is the new state on screen');
+  assert.equal(done.frameIndex, 0, 'and it starts from a neutral pose');
+  assert.equal(p.mode, 'play');
 });
 
-test('stepPlayback: a mirror returns the leader index/phase and mutates nothing', () => {
-  const leader = anim([100, 200]);
-  const local = [anim([50]), anim([50]), anim([50])];
+test('stepPlayback: urgent states skip the settle but still rewind frame by frame', () => {
+  const a = anim([300, 300, 300], 'wave');
+  const list = [a];
   const p = createPlayback(0);
-  p.stateName = 'idle';
-  p.stateSince = 0;
-  p.rotation = { index: 0, playsRemaining: 7 };
-  const snapshot = { stateName: p.stateName, cycleStart: p.cycleStart, rotation: { ...p.rotation } };
+  const at = (now: number, state: string) => stepPlayback(
+    { now, state, animations: list, minDwellMs: 150, reduced: false, policy: ONE_PLAY, mirror: null },
+    p,
+  );
+
+  at(0, 'idle');
+  const out = at(500, 'error');
+  assert.equal(out.state, 'idle', 'the old state is still on screen during the rewind');
+  assert.equal(out.frameIndex, 0, 'from frame 1 → frame 0 in one urgent step');
+  assert.equal(p.mode, 'outro');
+  assert.ok(p.outroStepMs < 100, 'urgent rewinds faster');
+
+  const done = at(580, 'error');
+  assert.equal(done.state, 'error', 'no 240 ms settle for an error');
+  assert.equal(done.frameIndex, 0);
+});
+
+test('stepPlayback: switching while already on the neutral frame needs no outro at all', () => {
+  const a = anim([300, 300, 300], 'wave');
+  const list = [a];
+  const p = createPlayback(0);
+  const at = (now: number, state: string) => stepPlayback(
+    { now, state, animations: list, minDwellMs: 150, reduced: false, policy: ONE_PLAY, mirror: null },
+    p,
+  );
+
+  at(0, 'idle');
+  at(1150, 'idle'); // key 4 (frame 0) — the neutral tail of the phrase
+  assert.equal(at(1390, 'tool').state, 'idle', 'the settle is still running…');
+  assert.equal(at(1605, 'tool').state, 'idle', '…and the phrase ends into a rest first');
+  const switched = at(1630, 'tool');
+  assert.equal(switched.state, 'tool');
+  assert.equal(switched.frameIndex, 0);
+  assert.equal(p.mode, 'play', 'there was nothing to rewind, so it commits directly');
+});
+
+test('stepPlayback: reduced motion draws frame 0 for ever but still moves the action report', () => {
+  const animations = [anim([100, 200, 300], 'a'), anim([250, 250], 'b')];
+  const { steps } = drive(animations, 'idle', 60_000, { reduced: true, seed: 9 });
+
+  assert.ok(steps.length > 10, `the director keeps moving (${steps.length} wakes)`);
+  for (const step of steps) assert.equal(step.frameIndex, 0, 'reduced motion only ever draws frame 0');
+
+  const rolls: string[] = [];
+  for (const step of steps) {
+    if (!rolls.length || rolls[rolls.length - 1] !== step.actionId) rolls.push(step.actionId || '');
+  }
+  assert.ok(rolls.length >= 5, `the reported action still rolls (${rolls.length})`);
+  for (const id of rolls) assert.ok(id === 'a' || id === 'b');
+});
+
+test('stepPlayback: a mirror is read-only and adopts the leader action/frame', () => {
+  const local = [anim([50], 'a'), anim([50, 50, 50], 'b'), anim([50], 'c')];
+  const p = createPlayback(0);
+  const snapshot = {
+    stateName: p.stateName,
+    actionIndex: p.actionIndex,
+    actionId: p.actionId,
+    mode: p.mode,
+    phraseStart: p.phraseStart,
+  };
 
   const mirrored = tick(p, {
     now: 120,
     state: 'whatever',
     animations: local,
-    mirror: { animationIndex: 1, cycleStart: 100 },
+    mirror: { actionId: 'b', frameIndex: 1 },
   });
   assert.equal(mirrored.animationIndex, 1);
-  assert.equal(mirrored.cycleStart, 100, "the follower adopts the leader's cycleStart");
-  assert.equal(mirrored.frame, local[1].frames[0], 'elapsed = now − leaderCycleStart');
+  assert.equal(mirrored.frameIndex, 1);
+  assert.equal(mirrored.frame, local[1].frames[1]);
+  assert.equal(mirrored.state, 'whatever');
+  assert.equal(mirrored.nextChangeMs, Infinity, 'the leader decides when to wake');
 
-  // Nothing local moved — not the state, not the phase, not the rotation.
-  assert.equal(p.stateName, snapshot.stateName);
-  assert.equal(p.cycleStart, snapshot.cycleStart);
-  assert.deepEqual(p.rotation, snapshot.rotation);
+  assert.equal(p.stateName, snapshot.stateName, 'the follower state machine did not move');
+  assert.equal(p.actionIndex, snapshot.actionIndex);
+  assert.equal(p.actionId, snapshot.actionId);
+  assert.equal(p.mode, snapshot.mode);
+  assert.equal(p.phraseStart, snapshot.phraseStart);
 
-  // Elapsed is wrapped into the leader's cycle.
-  const wrapped = tick(p, { now: 350, animations: local, mirror: { animationIndex: 0, cycleStart: 0 } });
-  assert.equal(wrapped.animationIndex, 0);
-  assert.equal(wrapped.frame, local[0].frames[0], '350 % 300 = 50 ms into the leader animation');
+  // Out-of-range frames are clamped; reduced motion forces frame 0.
+  const clamped = tick(p, { now: 120, animations: local, mirror: { actionId: 'b', frameIndex: 99 } });
+  assert.equal(clamped.frameIndex, 2);
+  const frozen = tick(p, {
+    now: 120,
+    animations: local,
+    reduced: true,
+    mirror: { actionId: 'b', frameIndex: 2 },
+  });
+  assert.equal(frozen.frameIndex, 0);
 
-  // A negative leader index is folded into range, not clamped.
-  const negative = tick(p, { now: 10, animations: local, mirror: { animationIndex: -1, cycleStart: 0 } });
-  assert.equal(negative.animationIndex, 2);
+  // A leader action this table does not carry ⇒ play locally instead of freezing.
+  const unknown = tick(p, { now: 120, state: 'idle', animations: local, mirror: { actionId: 'zzz', frameIndex: 2 } });
+  assert.equal(unknown.state, 'idle');
+  assert.equal(unknown.frameIndex, 0);
+  assert.equal(p.stateName, 'idle');
 });
 
-test('stepPlayback: reduced motion always draws the first frame', () => {
-  const a = anim([100, 200, 300]);
+test('stepPlayback: a new animation table under the same state rebases onto the same action', () => {
+  const p = createPlayback(0);
+  tick(p, { now: 0, animations: [anim([100, 200, 300], 'wave')] });
+  assert.equal(p.actionId, 'wave');
 
-  const frozen = createPlayback(0);
-  tick(frozen, { now: 0, animations: [a], reduced: true });
-  const later = tick(frozen, { now: 250, animations: [a], reduced: true });
-  assert.equal(later.frame, a.frames[0]);
+  // A fresh array object with the same id (a skin re-resolution) keeps the action.
+  const next = tick(p, { now: 400, animations: [anim([100, 200, 300], 'wave')] });
+  assert.equal(next.actionId, 'wave');
+  assert.equal(next.frameIndex, 0, 'the phrase restarts from neutral');
+  assert.equal(p.mode, 'play');
 
-  const moving = createPlayback(0);
-  tick(moving, { now: 0, animations: [a], reduced: false });
-  assert.equal(tick(moving, { now: 250, animations: [a], reduced: false }).frame, a.frames[1]);
+  // If the action is gone from the new table, the director picks another one.
+  const replaced = tick(p, { now: 600, animations: [anim([200], 'blink')] });
+  assert.equal(replaced.actionId, 'blink');
+  assert.equal(replaced.frameIndex, 0);
+});
 
-  // Even a mirror obeys it.
-  const mirrored = tick(moving, {
-    now: 250,
-    animations: [a],
-    reduced: true,
-    mirror: { animationIndex: 0, cycleStart: 0 },
-  });
-  assert.equal(mirrored.frame, a.frames[0]);
+test('chooseAction: never plays the same action twice in a row (when there is a choice)', () => {
+  const animations = [anim([100], 'a'), anim([100], 'b'), anim([100], 'c')];
+  const { steps } = drive(animations, 'idle', 120_000, { seed: 3 });
+
+  const rolls: string[] = [];
+  for (const step of steps) {
+    if (step.actionId && (!rolls.length || rolls[rolls.length - 1] !== step.actionId)) rolls.push(step.actionId);
+  }
+  assert.ok(rolls.length >= 10, `the director keeps rolling (${rolls.length})`);
+  for (let i = 1; i < rolls.length; i++) {
+    assert.notEqual(rolls[i], rolls[i - 1], `roll ${i} repeated the previous action`);
+  }
+});
+
+test('chooseAction: actions are grouped into tone scenes (3–5, capped by the pool size)', () => {
+  const animations = [
+    anim([200], 'a', 'calm'),
+    anim([200], 'b', 'calm'),
+    anim([200], 'c', 'bright'),
+    anim([200], 'd', 'bright'),
+  ];
+  const { steps } = drive(animations, 'idle', 40_000, { seed: 5 });
+
+  // 先按「动作真的换了」折叠，再数同音区的连续段 —— 停顿期间的重复样本不算。
+  const rollTones: Tone[] = [];
+  let lastAction: string | null = null;
+  for (const step of steps) {
+    if (!step.actionId || step.actionId === lastAction) continue;
+    lastAction = step.actionId;
+    const tone = animations[step.animationIndex]?.tone;
+    if (tone) rollTones.push(tone);
+  }
+  assert.ok(rollTones.length >= 8, `several actions happened (${rollTones.length})`);
+
+  // 每个池子只有两个动作，所以一个场景正好演两个动作；但场景不会频繁地一跳一换。
+  let run = 1;
+  for (let i = 1; i < rollTones.length; i++) {
+    if (rollTones[i] === rollTones[i - 1]) {
+      run++;
+      assert.ok(run <= 5, 'a scene never exceeds TUNING.sceneActions');
+    } else {
+      if (i < rollTones.length - 1) assert.equal(run, 2, `a full scene of a 2-action tone plays 2 actions (got ${run})`);
+      run = 1;
+    }
+  }
+});
+
+test('nextChangeMs: reports the exact next key boundary of the phrase', () => {
+  const animations = [anim([100, 200, 300], 'a')];
+  const p = createPlayback(0);
+  const checks: [number, number][] = [
+    [0, 100],
+    [50, 50],
+    [100, 200],
+    [299, 1],
+    [300, 345],
+    [599, 46],
+  ];
+  for (const [now, expected] of checks) {
+    const r = tick(p, { now, animations });
+    assert.equal(Math.round(r.nextChangeMs), expected, `at ${now}ms`);
+  }
+});
+
+test('nextChangeMs: after a phrase it reports the rest, then the whole next phrase', () => {
+  const animations = [anim([500], 'still')];
+  const p = createPlayback(0);
+  const random = () => 0; // rest = 320 ms, always the low end
+
+  const first = tick(p, { now: 0, animations, random });
+  assert.equal(first.nextChangeMs, 680, 'one play of a one-frame action is 500 + 180 ms');
+
+  const wrapped = tick(p, { now: 680, animations, random });
+  assert.equal(wrapped.frameIndex, 0);
+  assert.equal(wrapped.nextChangeMs, 320, 'the between-action rest is its own deadline');
+
+  const next = tick(p, { now: 1000, animations, random });
+  assert.equal(next.nextChangeMs, 680, 'and then the next phrase starts');
+});
+
+test('nextChangeMs: an empty animation table asks for no deadline at all', () => {
+  const p = createPlayback(0);
+  const r = tick(p, { now: 0, animations: [] });
+  assert.equal(r.nextChangeMs, Infinity, 'nothing can change until the caller wakes us');
 });
 
 test('cycleMsOf: returns the summed frame durations and memoizes them', () => {
@@ -163,40 +381,9 @@ test('cycleMsOf: returns the summed frame durations and memoizes them', () => {
   assert.equal(a.totalMs, 500, 'the sum is cached on the animation');
   assert.equal(cycleMsOf(a), 500);
 
-  // A pre-computed total wins over the (deliberately wrong) frame list.
   const preset: ResolvedAnimation = { frames: [frame(10)], totalMs: 999 };
   assert.equal(cycleMsOf(preset), 999);
   assert.equal(cycleMsOf(preset), 999);
-});
-
-// ── rotation ──
-
-function rotation(index: number, playsRemaining: number): AnimationRotation {
-  return { index, playsRemaining };
-}
-
-test('rollAnimation: never draws the animation it is leaving (when there is a choice)', () => {
-  for (const count of [2, 3, 7]) {
-    for (let except = 0; except < count; except++) {
-      const index = rollAnimation(count, except, () => 0);
-      assert.notEqual(index, except, `count=${count} except=${except}`);
-      assert.ok(index >= 0 && index < count);
-    }
-  }
-  // count 1 has no choice: it repeats, and that is not a violation.
-  assert.equal(rollAnimation(1, 0, () => 0), 0);
-});
-
-test('startAnimation / advanceAnimation never re-roll what they leave behind', () => {
-  for (let i = 0; i < 3; i++) {
-    const started = startAnimation(3, ONE_PLAY, i, () => 0);
-    assert.notEqual(started.index, i);
-    assert.ok(started.index >= 0 && started.index < 3);
-
-    const advanced = advanceAnimation(rotation(i, 0), 3, ONE_PLAY, () => 0);
-    assert.notEqual(advanced.index, i);
-    assert.ok(advanced.index >= 0 && advanced.index < 3);
-  }
 });
 
 test('playsFor: minPlays is a floor and jitter is the inclusive extra', () => {
@@ -210,20 +397,4 @@ test('playsFor: minPlays is a floor and jitter is the inclusive extra', () => {
     const plays = playsFor({ minPlays: 3, jitter: 2 }, () => r);
     assert.ok(plays >= 3 && plays <= 5, `r=${r} → ${plays}`);
   }
-});
-
-test('a held animation keeps its index while it still owes plays', () => {
-  const held = rotation(2, 2);
-  const policy: AnimationPolicy = { minPlays: 1, jitter: 0 };
-
-  const first = advanceAnimation(held, 3, policy, () => 0);
-  assert.deepEqual(first, { index: 2, playsRemaining: 1 });
-  const second = advanceAnimation(first, 3, policy, () => 0);
-  assert.deepEqual(second, { index: 2, playsRemaining: 0 });
-  // Out of owed plays → a fresh roll, and never the one just played.
-  const third = advanceAnimation(second, 3, policy, () => 0);
-  assert.notEqual(third.index, 2);
-
-  // Pure: the input rotation is untouched.
-  assert.deepEqual(held, { index: 2, playsRemaining: 2 });
 });

@@ -25,8 +25,6 @@ import {
   h,
   Tooltip,
   createPortal,
-  useAnchoredPosition,
-  useDismissOnOutsidePointer,
   POPUP_OK,
 } from '../../platform/deps.ts';
 import { deriveState } from '../../behavior/facts.ts';
@@ -46,15 +44,11 @@ import { PetCanvas } from '../pet-canvas.ts';
 import type { SkinSource } from '../pet-canvas.ts';
 import { useLine } from '../line.ts';
 import { DockPopup } from './popup.ts';
+import { useAnchoredPanel, useDismissOnOutsidePointer } from './anchor.ts';
 
 /** Module-level so its identity is stable: a fresh source object per render
  *  re-binds the surface and restarts the animation (see pet-canvas.ts). */
 const ACTIVE_SOURCE: SkinSource = { kind: 'active' };
-
-/** 弹窗 primitives 缺席时的替身。 有了它们，两个 hook 就**无条件**被调用 ——
- *  `POPUP_OK` 在 init 之后就冻住了，但"条件式 hook 调用"本身仍然是规则违反。 */
-const NO_ANCHORED_POSITION = (): Record<string, unknown> | null => null;
-const NO_DISMISS = (): void => {};
 
 /** 「状态 + 事实」签名：它一变就立即换一条台词。 刻意**不含** `{secs}` ——
  *  时间流逝不该把话头打断，秒数会在下一次重抽时刷新。 */
@@ -144,16 +138,16 @@ export function DockPet(props: DockSeatProps | null) {
 
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const buttonRef = React.useRef<HTMLButtonElement | null>(null);
-  // Anchored popup mechanics, exactly as the host meter uses them.  Both hooks are
-  // called on every render; only their input differs when the primitives are missing.
+  // 弹窗的两件机制（摆哪儿、点外面关掉）现在归本插件自己：宿主在 0.2.2-alpha.2
+  // 删掉了 `useAnchoredPosition`，升级到 0.3.0-rc.4 之后这里再也 require 不到它 ——
+  // 那正是"点击没反应"的根因（`POPUP_OK` 因此为 false，点击退化成只摸一下）。
+  // 两个 hook 都在 view/dock/anchor.ts，纯函数部分由 test/anchor.test.ts 钉住。
   const rootRef = React.useRef<Element | null>(null);
   const panelRef = React.useRef<HTMLElement | null>(null);
-  const anchoredPosition = useAnchoredPosition || NO_ANCHORED_POSITION;
-  const dismissOnOutside = useDismissOnOutsidePointer || NO_DISMISS;
-  const position = POPUP_OK
-    ? anchoredPosition({ open, anchorRef: rootRef, panelRef, side: 'top', gap: 8, margin: 12 })
-    : null;
-  dismissOnOutside(rootRef, open, setOpen, panelRef);
+  // 关闭状态下 hook 直接返回 null（不量、不监听），所以传进去的 `open` 就是它唯一
+  // 的开关；`POPUP_OK` 为 false 时面板根本不会渲染，位置自然也用不上。
+  const position = useAnchoredPanel({ open, anchorRef: rootRef, panelRef });
+  useDismissOnOutsidePointer(rootRef, open, setOpen, panelRef);
   React.useEffect(() => {
     if (!POPUP_OK || !open) return;
     const onKeyDown = (e: { key: string }) => {

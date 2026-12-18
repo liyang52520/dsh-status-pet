@@ -1,13 +1,13 @@
 // 限期驱动的帧调度：契约 + 逐帧 parity。
 //
 // 两台机器在同一个假时钟上跑：
-//   · **旧策略** —— 每个 vsync 都调一次所有 ticker（就是被替换掉的那个 rAF 循环）；
+//   · **旧策略** —— 每个 vsync 都调一次 reducer（就是被替换掉的那个 rAF 循环）；
 //   · **新策略** —— ticker 报出「下次什么时候需要我」，调度器只在那一刻醒来。
 //
-// 要证明的不是「更快」（perf 工装量那个），而是**一模一样**：同一帧、同一个顺序，
-// 且每一次真实的画面变化都不比旧策略晚过一个 vsync。 假时钟刻意用**整数**毫秒
-// （vsync = 16ms），这样边界/网格的比较是精确的，不会因为浮点尾数把「早 0.0001ms」
-// 误判成「晚了一帧」。
+// 假时钟刻意用**整数**毫秒（vsync = 16ms），这样边界/网格的比较是精确的。
+// 导演（player/timeline.ts）已经不再是「每个循环掷骰子」：它按乐句 + 停顿推进，
+// 所以新策略要与「每毫秒驱动一次」的作者时间线**逐帧完全相同**；旧循环则只保证
+// 画出同一串帧（它只能在 vsync 网格上发现边界，时间会慢慢落后）。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +29,6 @@ const SECOND = 1000;
 interface Harness {
   scheduler: Scheduler;
   now(): number;
-  /** 跑到 `until`（含）：沿途把到点的 timer / rAF 回调都执行掉。 */
   run(until: number): void;
   setHidden(hidden: boolean): void;
   armedTimers: number;
@@ -187,7 +186,6 @@ test('scheduler: a ticker added from inside a frame does not arm a second frame'
     return 0;
   });
   h.run(200);
-  // 旧实现在这里会同时挂两个 rAF id，只有一个能被取消。
   assert.equal(h.scheduler.size(), 2);
   assert.ok(h.armedFrames <= 14, `one frame at a time, got ${h.armedFrames}`);
 });
@@ -232,7 +230,7 @@ test('scheduler: a NaN or negative delay means “right now”, never a busy loo
   assert.ok(calls >= 60 && calls <= 64, `about one call per frame, got ${calls}`);
 });
 
-// ── 逐帧 parity：新时钟画出来的必须和旧的每帧循环一模一样 ──
+// ── 逐帧 parity：新时钟画出来的必须和作者时间线一模一样 ──
 
 const SPRITES: Sprite[] = [0, 1, 2, 3].map((i) => (
   { w: 1, h: 1, px: new Uint8Array([i]), dx: 0, dy: 0 } as unknown as Sprite
@@ -248,12 +246,11 @@ function animation(msList: number[], id: string): ResolvedAnimation {
 
 const POLICY: AnimationPolicy = { minPlays: 3, jitter: 2 };
 
-function inputFor(animations: ResolvedAnimation[], state: string, now: number): TickInput {
-  return { now, state, animations, minDwellMs: 150, reduced: false, policy: POLICY, mirror: null };
+function inputFor(animations: ResolvedAnimation[], state: string, now: number, reduced = false): TickInput {
+  return { now, state, animations, minDwellMs: 150, reduced, policy: POLICY, mirror: null };
 }
 
-/** 把 Math.random 换成可复位的确定性序列：两趟播放的**掷骰子必须同源**，否则
- *  rotation 各自乱掷，parity 就无从比起。 */
+/** 把 Math.random 换成可复位的确定性序列：三趟播放的**掷骰子必须同源**。 */
 function withSeededRandom<T>(fn: () => T): T {
   const original = Math.random;
   let seed = 0x2f6e2b1;
@@ -280,8 +277,7 @@ function collect(events: { at: number; sprite: object }[], at: number, sprite: o
   if (sprite !== last) events.push({ at, sprite });
 }
 
-/** 参照系：**按毫秒**驱动 reducer —— 每一次帧边界都被精确命中。 这就是**作者写下的
- *  时间线**（帧长 100ms 就是 100ms）。 另外两趟都拿它当标尺。 */
+/** 参照系：**按毫秒**驱动 reducer —— 作者写下的时间线，每一次边界都被精确命中。 */
 function referenceRun(animations: ResolvedAnimation[], state: string, until: number): Run {
   const run: Run = { events: [], samples: [] };
   withSeededRandom(() => {
@@ -299,8 +295,7 @@ function referenceRun(animations: ResolvedAnimation[], state: string, until: num
   return run;
 }
 
-/** 旧策略：挂上之后**每个 vsync** 都调一次 reducer（首个 vsync 才第一次调，和真实
- *  rAF 一样），脏了才重绘。 */
+/** 旧策略：每个 vsync 调一次 reducer（首个 vsync 才第一次调，和真实 rAF 一样）。 */
 function legacyRun(animations: ResolvedAnimation[], state: string, until: number): Run {
   const run: Run = { events: [], samples: [] };
   withSeededRandom(() => {
@@ -340,75 +335,57 @@ function scheduledRun(animations: ResolvedAnimation[], state: string, until: num
   return run;
 }
 
-/** 三条 parity 断言。 三趟播放拿同一个种子、同一个 reducer、同一串帧：
+/** 三条断言：
  *
- *   参照系    每 1ms 驱动一次 —— 每一次边界都被精确命中，**作者写下的时间线**；
- *   限期时钟  ticker 报出下次需要被调用的时刻（这就是新实现）；
- *   旧循环    每个 vsync 调一次（就是被替换掉的那个 rAF 循环）。
- *
- * ① **同样的帧、同样的顺序**，三趟完全一致 —— 这才是「效果不变」的核心。
- * ② 限期时钟**不会比作者写下的时间线更早**，也**不会比旧循环更晚**：它的唤醒要么
- *    精确落在边界上（等待 > 一个 vsync，走 setTimer），要么落在下一个 vsync 网格点
- *    （等待 ≤ 一个 vsync，走 requestFrame，和旧循环采样的是同一张网格）。 换句话说
- *    每一次重绘都落在 [创作时刻, 旧循环时刻] 这个区间里。
- * ③ 旧循环只会晚、不会早，而且它每绕一圈就把 `cycleStart` 网格化一次，滞后会**累积**；
- *    限期时钟的截止时刻每次都按当前时刻重算，不累积。
+ *  ① 限期时钟与作者时间线**逐帧完全相同**（时刻也一样）：它的唤醒精确落在边界上。
+ *  ② 旧循环画出的是**同一串帧**（种子相同 ⇒ 导演的掷骰子同源），只是被 vsync 网格
+ *     拖慢；它永远不会比作者时间线更早。
+ *  ③ 任何时刻屏幕上的东西，限期时钟都没有过时。
  */
 function assertParity(animations: ResolvedAnimation[], state: string, until = 60 * SECOND): Run {
   const reference = referenceRun(animations, state, until);
   const scheduled = scheduledRun(animations, state, until);
   const legacy = legacyRun(animations, state, until);
 
-  const delta = Math.abs(scheduled.events.length - reference.events.length);
-  assert.ok(delta <= 1, `the deadline clock redraws the same frames, ±1 at the window edge (${scheduled.events.length} vs ${reference.events.length})`);
-  // 旧循环的**帧数**可以比作者时间线少：它每个 cycle 都被网格化（165ms 的循环变成
-  // 176ms），动画整体被拖慢，所以同样的窗口里绕的圈数更少。 这正是它被换掉的原因；
-  // 这里把「只会更少、不会更多，且还是同一套动画」钉住。
-  assert.ok(
-    legacy.events.length <= reference.events.length + 1,
-    `the every-frame loop never draws MORE frames than the authored timeline (${legacy.events.length} vs ${reference.events.length})`,
+  assert.equal(
+    scheduled.events.length, reference.events.length,
+    `the deadline clock redraws the same frames (${scheduled.events.length} vs ${reference.events.length})`,
   );
-  assert.ok(
-    legacy.events.length >= reference.events.length * 0.8,
-    `...and it is the same animation, not a different one (${legacy.events.length} vs ${reference.events.length})`,
-  );
-
-  const common = Math.min(reference.events.length, scheduled.events.length, legacy.events.length);
-  for (let i = 0; i < common; i++) {
-    const authored = reference.events[i];
-    const now = scheduled.events[i];
-    const old = legacy.events[i];
-    assert.equal(now.sprite, authored.sprite, `redraw #${i}: the deadline clock draws the same frame`);
-    assert.equal(old.sprite, authored.sprite, `redraw #${i}: the every-frame loop draws the same frame`);
-
-    assert.ok(now.at >= authored.at, `redraw #${i}: never EARLIER than the authored timeline (${now.at} < ${authored.at})`);
-    assert.ok(now.at <= authored.at + VSYNC, `redraw #${i}: within one vsync of the authored timeline (${now.at} vs ${authored.at})`);
-    assert.ok(now.at <= old.at, `redraw #${i}: never LATER than the every-frame loop (${now.at} > ${old.at})`);
-    assert.ok(old.at >= authored.at, `redraw #${i}: and the old loop was never early either`);
-    assert.ok(old.at <= authored.at + VSYNC * (i + 2), `redraw #${i}: the old loop's lag is bounded by one vsync per cycle wrap (${old.at} vs ${authored.at})`);
+  for (let i = 0; i < reference.events.length; i++) {
+    assert.equal(scheduled.events[i].sprite, reference.events[i].sprite, `redraw #${i}: the same frame`);
+    // 剩余等待 ≤ 一帧时，调度器交回 rAF 网格（贴合 vsync），所以最多晚一格。
+    assert.ok(
+      scheduled.events[i].at >= reference.events[i].at
+      && scheduled.events[i].at <= reference.events[i].at + VSYNC,
+      `redraw #${i}: within one vsync of the authored instant (${scheduled.events[i].at} vs ${reference.events[i].at})`,
+    );
   }
 
-  // 采样层面：任何时刻屏幕上的东西，要么参照系此刻也是它，要么参照系刚刚才变成它
-  // —— 限期时钟**只会更早或同时**，绝不会显示一个已经过时的帧。
+  assert.ok(
+    Math.abs(legacy.events.length - reference.events.length) <= 2,
+    `the every-frame loop draws the same number of frames (±2 at the window edge) (${legacy.events.length} vs ${reference.events.length})`,
+  );
+  const common = Math.min(reference.events.length, legacy.events.length);
+  for (let i = 0; i < common; i++) {
+    assert.equal(legacy.events[i].sprite, reference.events[i].sprite, `redraw #${i}: the old loop draws the same frame`);
+    assert.ok(legacy.events[i].at >= reference.events[i].at, `redraw #${i}: the old loop is never EARLY`);
+  }
+
   assert.equal(scheduled.samples.length, reference.samples.length);
   for (let i = 0; i < reference.samples.length; i++) {
-    assert.ok(
-      scheduled.samples[i] === reference.samples[i]
-      || (i > 0 && scheduled.samples[i] === reference.samples[i - 1]),
-      `frame mismatch at t=${i * VSYNC}ms (sample ${i})`,
-    );
+    assert.equal(scheduled.samples[i], reference.samples[i], `frame mismatch at t=${i * VSYNC}ms (sample ${i})`);
   }
   return reference;
 }
 
 test('parity: 60s of a multi-frame animation is drawn identically, frame for frame', () => {
   const reference = assertParity([animation([100, 100, 200], 'a'), animation([200, 150], 'b')], 'shell');
-  assert.ok(reference.events.length > 300, `sanity: something actually happened (${reference.events.length} redraws)`);
+  assert.ok(reference.events.length > 100, `sanity: something actually happened (${reference.events.length} redraws)`);
 });
 
 test('parity: a one-frame animation (the still states) is drawn identically', () => {
   const reference = assertParity([animation([500], 'still')], 'sleep', 30 * SECOND);
-  assert.ok(reference.events.length < 10, `a still pet barely redraws (${reference.events.length})`);
+  assert.ok(reference.events.length <= 2, `a still pet barely redraws (${reference.events.length})`);
 });
 
 test('parity: a burst of short frames is drawn identically', () => {
@@ -417,20 +394,16 @@ test('parity: a burst of short frames is drawn identically', () => {
 
 test('parity: reduced motion (frame 0 for ever) still rolls on the authored schedule', () => {
   const animations = [animation([100, 100, 100], 'a'), animation([250], 'b')];
-  const playback = createPlayback(0);
-  const result = {} as TickResult;
-  const input = inputFor(animations, 'idle', 0);
-  input.reduced = true;
+  const input = inputFor(animations, 'idle', 0, true);
 
-  // 参照系：每毫秒驱动。 每一次 wrap 都必须被看见（rotation 要在那里收尾）。
+  // 参照系：每毫秒驱动。 每一次换动作都必须被看见（上报的 action 会变）。
   const reference: number[] = [];
   withSeededRandom(() => {
     const p = createPlayback(0);
-    for (let t = 0; t <= 20 * SECOND; t++) {
+    for (let t = 0; t <= 30 * SECOND; t++) {
       if (t < VSYNC) continue;
-      const r = stepPlayback(inputFor(animations, 'idle', t), p, {} as TickResult);
-      const last = reference.length;
-      void last;
+      input.now = t;
+      const r = stepPlayback(input, p, {} as TickResult);
       if (!reference.length || reference[reference.length - 1] !== r.animationIndex) reference.push(r.animationIndex);
     }
   });
@@ -442,24 +415,20 @@ test('parity: reduced motion (frame 0 for ever) still rolls on the authored sche
     const p = createPlayback(0);
     const r = {} as TickResult;
     h.scheduler.add((now) => {
-      const reducedInput = inputFor(animations, 'idle', now);
-      reducedInput.reduced = true;
-      const x = stepPlayback(reducedInput, p, r);
+      const x = stepPlayback(inputFor(animations, 'idle', now, true), p, r);
       if (!seen.length || seen[seen.length - 1] !== x.animationIndex) seen.push(x.animationIndex);
       return x.nextChangeMs;
     });
-    h.run(20 * SECOND);
+    h.run(30 * SECOND);
   });
 
   assert.deepEqual(seen, reference, 'the same rolls, in the same order — the reported action keeps its cadence');
-  assert.ok(reference.length > 10, `it really rolls (${reference.length})`);
-  assert.equal(playback.stateName, '');
-  assert.equal(result.nextChangeMs, undefined);
-  void input;
+  assert.ok(reference.length > 5, `it really rolls (${reference.length})`);
 });
 
-test('parity: a state change is picked up within one frame of the wake', () => {
-  const a = [animation([200, 200], 'a')];
+test('parity: a state change is noticed within one frame of the wake, and settles after 240 ms', () => {
+  // 一个很长的乐句（2.54 s），这样换状态时一定不在中性帧上 —— 必须走退场。
+  const a = [animation([800, 800], 'a')];
   const b = [animation([300], 'b')];
 
   withSeededRandom(() => {
@@ -468,21 +437,31 @@ test('parity: a state change is picked up within one frame of the wake', () => {
     const res = {} as TickResult;
     let stateName = 'idle';
     let set = a;
-    let firstWriteCall = -1;
+    let firstWriteTick = -1;
+    let committed = -1;
     const off = h.scheduler.add((now) => {
-      if (firstWriteCall < 0 && stateName === 'write') firstWriteCall = now;
-      return stepPlayback(inputFor(set, stateName, now), p, res).nextChangeMs;
+      const r = stepPlayback(inputFor(set, stateName, now), p, res);
+      if (stateName === 'write' && firstWriteTick < 0) firstWriteTick = now;
+      if (r.state === 'write' && committed < 0) committed = now;
+      return r.nextChangeMs;
     });
     h.run(999);
-    assert.equal(firstWriteCall, -1, 'nothing has switched yet');
+    assert.equal(firstWriteTick, -1, 'nothing has switched yet');
     // 换状态：改输入的人负责唤醒（pet-canvas 在 state effect 里调 handle.wake()）。
     stateName = 'write';
     set = b;
     off.wake();
     h.run(999 + 2 * VSYNC);
     assert.ok(
-      firstWriteCall >= 1000 && firstWriteCall <= 1000 + VSYNC,
-      `the new state is picked up within one frame of the wake (got ${firstWriteCall})`,
+      firstWriteTick >= 1000 && firstWriteTick <= 1000 + VSYNC,
+      `the new state is seen within one frame of the wake (got ${firstWriteTick})`,
+    );
+    assert.equal(committed, -1, 'the settle has to elapse first — the old state is still on screen');
+    h.run(1600);
+    // 240 ms settle → 1248 开始退场（从第 1 帧倒回第 0 帧，140 ms）→ 1388 提交。
+    assert.ok(
+      committed >= 1388 && committed <= 1388 + 2 * VSYNC,
+      `it commits after the settle AND the 140 ms rewind (got ${committed})`,
     );
   });
 });
@@ -491,62 +470,57 @@ test('reduced motion draws frame 0 for ever — and still rolls on schedule', ()
   const animations = [animation([100, 100, 100], 'a'), animation([250], 'b')];
   const playback = createPlayback(0);
   const result = {} as TickResult;
-  const input = inputFor(animations, 'idle', 0);
-  input.reduced = true;
-
   let rolls = 0;
   let previous = -1;
   for (let t = 0; t <= 60 * SECOND; t += VSYNC) {
-    input.now = t;
-    const r = stepPlayback(input, playback, result);
+    const r = stepPlayback(inputFor(animations, 'idle', t, true), playback, result);
     const playing = animations[r.animationIndex % animations.length];
     assert.equal(r.frame, playing.frames[0], 'reduced motion always draws the first frame of whatever is playing');
     if (r.animationIndex !== previous) { rolls++; previous = r.animationIndex; }
-    // 重掷会**上报动作 id**（dock 用它挑台词的音区），所以它不是纯装饰：限期必须
-    // 保留它的节奏，不能报 Infinity。
-    assert.ok(Number.isFinite(r.nextChangeMs), 'the roll still has a deadline — it moves the reported action');
+    // 换动作会**上报动作 id**（dock 用它挑台词的音区），所以限期必须保留它的节奏。
+    assert.ok(Number.isFinite(r.nextChangeMs), 'the roll still has a deadline');
     assert.ok(r.nextChangeMs > 0 && r.nextChangeMs <= 10 * SECOND);
   }
   assert.ok(rolls > 5, `the rotation still rolls (${rolls} rolls)`);
 });
 
-test('nextChangeMs: a multi-frame animation asks for exactly the next frame boundary', () => {
+test('nextChangeMs: a multi-frame animation asks for exactly the next key boundary', () => {
   const animations = [animation([100, 200, 300], 'a')];
   const playback = createPlayback(0);
   const result = {} as TickResult;
-  const input = inputFor(animations, 'idle', 0);
 
-  const checks: [number, number][] = [[0, 100], [50, 50], [100, 200], [299, 1], [300, 300], [599, 1]];
+  // 乐句 keys [0,1,2,1,0] 的边界：100 / 300 / 645 / 805 / 1065。
+  const checks: [number, number][] = [[0, 100], [50, 50], [100, 200], [299, 1], [300, 345], [599, 46]];
   for (const [now, expected] of checks) {
-    input.now = now;
-    const r = stepPlayback(input, playback, result);
+    const r = stepPlayback(inputFor(animations, 'idle', now), playback, result);
     assert.equal(Math.round(r.nextChangeMs), expected, `at ${now}ms`);
   }
 });
 
-test('nextChangeMs: a one-frame animation wakes at the cycle wrap, never later', () => {
+test('nextChangeMs: a one-frame animation wakes at the phrase end, never later', () => {
   const animations = [animation([500], 'still')];
   const playback = createPlayback(0);
   const result = {} as TickResult;
-  // 注意 `result` 是**同一个复用对象**（逐帧零分配就是靠它），所以要先取值再调第二次。
   const first = stepPlayback(inputFor(animations, 'sleep', 0), playback, result).nextChangeMs;
-  assert.equal(first, 500, 'exactly the next cycle wrap');
-  // 截止时刻是**绝对**的，不是每问一次就重新计时。
+  assert.equal(first, 680, 'the phrase total: 500 ms frame + 180 ms neutral beat');
   const again = stepPlayback(inputFor(animations, 'sleep', 100), playback, result).nextChangeMs;
-  assert.equal(again, 400);
-  // 而且**不能**一路睡到 hold 结束：`advanceAnimation` 只在每个 cycle 收尾被调用一次，
-  // 睡过中间的 wrap 就等于没把那些 play 记掉 —— hold 会被拉长，重掷节奏跟着变。
-  assert.ok(first < 500 * 3, 'the hold is not skipped');
+  assert.equal(again, 580, 'the deadline is absolute, not re-based on every ask');
 });
 
-test('nextChangeMs: a zero-length animation can never move — Infinity, not a spin', () => {
+test('nextChangeMs: a zero-length frame still has a (short) phrase — never a spin', () => {
   const playback = createPlayback(0);
-  const result = {} as TickResult;
-  const r = stepPlayback(inputFor([animation([0], 'zero')], 'idle', 0), playback, result);
+  const r = stepPlayback(inputFor([animation([0], 'zero')], 'idle', 0), playback, {} as TickResult);
+  assert.equal(r.nextChangeMs, 196, '16 ms minimum frame + 180 ms neutral beat');
+  assert.ok(r.nextChangeMs > 0, 'a positive deadline is what keeps the scheduler from busy-looping');
+});
+
+test('nextChangeMs: an empty animation table asks for no deadline at all', () => {
+  const playback = createPlayback(0);
+  const r = stepPlayback(inputFor([], 'idle', 0), playback, {} as TickResult);
   assert.equal(r.nextChangeMs, Infinity);
 });
 
-test('scheduler: one wake per real frame change — 60s costs ~9× less than the vsync loop', () => {
+test('scheduler: one wake per real frame change — 60s costs much less than the vsync loop', () => {
   const animations = [animation([100, 100, 200], 'a'), animation([200, 150], 'b')];
   let wakes = 0;
   withSeededRandom(() => {
@@ -560,9 +534,7 @@ test('scheduler: one wake per real frame change — 60s costs ~9× less than the
     });
     h.run(60 * SECOND);
   });
-  const vsyncs = 60 * SECOND / VSYNC; // 3750
+  const vsyncs = 60 * SECOND / VSYNC;
   assert.ok(wakes < vsyncs / 5, `${wakes} wakes vs ${vsyncs} vsyncs`);
-  assert.ok(wakes > 300, `and it is still animating at full speed (${wakes} wakes)`);
-  // 最诚实的一条：唤醒次数应该**贴着真实帧变化数**，而不是贴着 vsync 数。
-  assert.ok(wakes <= 420, `${wakes} wakes for ~400 frame boundaries`);
+  assert.ok(wakes > 100, `and it is still animating (${wakes} wakes)`);
 });

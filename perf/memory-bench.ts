@@ -9,7 +9,7 @@
 //   2. 解析   what does parsing every frozen frame into palette indices cost —
 //             once per frame, once per session — and how much does it retain?
 //   3. 驻留   a pre-rendered bitmap is `sprite.w × sprite.h × 4` bytes and the
-//             catalog has 424 frames.  Unbounded, that is the whole catalog in
+//             catalog has 428 frames.  Unbounded, that is the whole catalog in
 //             canvases.  With `platform/bitmap.ts`'s byte budget it is bounded —
 //             and this file measures how much is kept, how often something has
 //             to be rebuilt, and what that rebuild costs.
@@ -26,7 +26,7 @@ import { dirname, join } from 'node:path';
 
 import { installFakeDom, header, miB, pad, withSeededRandom } from './harness.ts';
 import { spriteFor } from '../src/skin/pixels.ts';
-import { stepPlayback } from '../src/player/timeline.ts';
+import { stepPlayback, createPlayback } from '../src/player/timeline.ts';
 import type { ResolvedAnimation } from '../src/skin/resolve.ts';
 import { TUNING } from '../src/behavior/tuning.ts';
 
@@ -181,7 +181,7 @@ async function main(): Promise<void> {
     });
     const afterAll = stats();
     row('预算', `${(budget / 1048576).toFixed(1)} MiB`);
-    row('遍历全部 424 帧后驻留', `${(afterAll.bytes / 1048576).toFixed(2)} MiB / ${afterAll.entries} entries`);
+    row('遍历全部 428 帧后驻留', `${(afterAll.bytes / 1048576).toFixed(2)} MiB / ${afterAll.entries} entries`);
     row('其中被淘汰', `${afterAll.evictions} 次（命中 ${afterAll.hits} / 未命中 ${afterAll.misses}）`);
     row('遍历耗时', `${drive.ms.toFixed(1)} ms  (${(drive.ms * 1000 / sprites.length).toFixed(1)} µs/帧，含冷构建)`);
     row('结论', `${(100 * afterAll.bytes / unbounded).toFixed(0)}% 的「全缓存」需求被真正驻留`);
@@ -198,7 +198,7 @@ async function main(): Promise<void> {
       withSeededRandom(0xc0ffee, () => {
         for (const stateName of ['idle', 'shell', 'write', 'think', 'sleep']) {
           const animations = skin.states[stateName].animations;
-          const playback = { stateName: '', stateSince: Number.NEGATIVE_INFINITY, cycleStart: 0, rotation: { index: 0, playsRemaining: 0 } };
+          const playback = createPlayback(0);
           const start = { sprite: null as unknown, dx: 0, dy: 0 };
           for (let i = 1; i * (1000 / 60) <= 60000; i++) {
             const now = i * (1000 / 60);
