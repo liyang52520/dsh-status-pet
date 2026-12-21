@@ -98,8 +98,9 @@ export interface PixelSource {
 export const MAX_ACTIONS = 128;
 /** The most action ids one state may play. */
 export const MAX_SELECTION = 64;
-/** How many frames one action may hold. */
-export const MAX_FRAMES = 8;
+/** How many frames one action may hold.  Built-in actions carry 20 (packed in
+ *  `catalog.ts`); the hand-rebaked game run cycle keeps its 8. */
+export const MAX_FRAMES = 20;
 
 export const MIN_FRAME_MS = 50;
 export const MAX_FRAME_MS = 5_000;

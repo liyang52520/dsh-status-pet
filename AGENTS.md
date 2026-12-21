@@ -16,9 +16,9 @@ DSH 客户端插件：作曲家 dock 最左边一只像素鲸鱼娘，**只演�
 
 ```bash
 pnpm typecheck   # tsc --noEmit（src 与 test）
-pnpm test        # node --experimental-strip-types --test test/*.test.ts（20 文件 / 244 例 / ~1s）
+pnpm test        # node --experimental-strip-types --test test/*.test.ts（20 文件 / 245 例 / ~3s）
 pnpm check       # 上面两个
-pnpm build       # tsdown → client.js（~490 kB，gzip ~133 kB）+ client.artwork.js（14.6 MB，不压缩）
+pnpm build       # tsdown → client.js（~500 kB，gzip ~135 kB）+ client.artwork.js（~25 MB，打包帧，不压缩）
 pnpm perf        # perf/ 工装（node + 注入时钟，跑真实 src/），不是门禁
 ```
 
@@ -34,7 +34,7 @@ src/
              context(台词变量) tool-catalog roam(走路策略) tuning
   labels/    en.ts zh.ts + lines/{en,zh}.ts（各 3192 条）+ index.ts(NS/LABELS)
   skin/      geometry pixels model library overrides storage tones registry
-             documents resolve session walk validate catalog(14 MB 冻结素材)
+             documents resolve session walk validate catalog(24 MB 冻结素材，RLE 打包)
   player/    phrase(乐句) rotation timeline(纯 reducer) scheduler(限期时钟) sync(take 频道)
   platform/  deps clock visibility raster bitmap surface roam game theme
   view/      pet-canvas line line-scroll reduce-motion reaction seat
@@ -42,6 +42,7 @@ src/
   game/      engine(全部规则) hero(主角取帧) art(布景 ASCII) sky(天空布局与相位)
 test/        20 个 *.test.ts，见 §测试地图
 perf/        性能工装（不进构建、不写 src/）
+tools/       reextract-artwork.mjs（从 preview/*.gif 重提 catalog；不进构建/测试）
 ```
 
 依赖方向单向：`behavior ← skin ← player ← platform ← view ← 入口`。
@@ -66,16 +67,17 @@ perf/        性能工装（不进构建、不写 src/）
 1. **单一来源的几何。** `FACE = {128, canvasH:160, baseY:16, padX:16, maxOffset:16}`；
    canvas 尺寸只能从 `skin/geometry.ts` 取，组件不许重写。`maxOffset === padX` 由测试重算。
 2. **状态栏盒子恒为 `160 × 1/8 = 20` CSS px**，不随素材变。窗口是中间 3/5：角色本人
-   （含手持物，±48 以内）一刀不切；实测 106 个动作里 **51 个**被切道具边，最狠 **16 px**
-   （≈3.3 CSS px）。`test/artwork.test.ts` 钉住 `clipped ≤ 56`、`worst ≤ 16`、`widest > half`。
+   （含手持物，±48 以内）一刀不切；实测 106 个动作里 **65 个**被切道具边，最狠 **16 px**
+   （≈3.3 CSS px；20 帧采样比旧 4 帧多露出了动作中段，被切动作由 51 个增至 65 个，最狠一刀不变）。
+   `test/artwork.test.ts` 钉住 `clipped ≤ 65`、`worst ≤ 16`、`widest > half`。
 3. **弹窗是正方形 147 × 147。** 高度从 `GAME.h` 长出来，宽度由字幕框撑开；`POPUP_METRICS`
    （`platform/theme.ts`）是唯一出处，CSS 由它拼、`popupSize()` 复算，`test/game.test.ts`
    断言 `w === h` 且 `stageH === GAME.h`。**改 `GAME.h` 必须重解 `lineW`**（现在是 120）。
 4. **面板不许因翻页/换行变尺寸**：舞台定高，信息页与游戏页都用 `visibility` 藏宠物而不是卸载
    （卸载会重绑 surface、动画从头来）。
 5. **素材只有一张脸。** 每帧一个 `Drawing`（`art` 必填，就是整个 128 px 角色），
-   `dx`/`dy` 是普通 sprite px（冻结目录 428 帧全为 0）；`validateArtwork` 拒绝 `art` 里
-   出现 `rows`/`prop` 以外的键。帧数 ≤ 8、`ms ∈ [50, 5000]`、每个状态 ≤ 64 个动作。
+   `dx`/`dy` 是普通 sprite px（冻结目录 2108 帧全为 0）；`validateArtwork` 拒绝 `art` 里
+   出现 `rows`/`prop` 以外的键。帧数 ≤ 20、`ms ∈ [50, 5000]`、每个状态 ≤ 64 个动作。
 6. **弹窗只被 `createPortal` 卡住。** `POPUP_OK = !!createPortal && React.useState`，
    **绝不**依赖 primitives 的某个导出（0.2.2-alpha.2 删 `useAnchoredPosition` 就是这样把点击
    打死的）。定位与外点关闭是本插件自己的 `view/dock/anchor.ts`。`test/deps.test.ts` 钉住。
@@ -129,8 +131,16 @@ Artwork = { palette: string[]; actions: Action[]; states: { [state]: string[] } 
 ```
 
 - 像素是两字符一格：`..` 透明，其余是调色板下标（0 号固定透明，1–255 是颜色，上限 256 槽）。
-- 内置素材**冻结**：`src/skin/catalog.ts`（1 个皮肤、106 个动作、428 帧）就是源头，手改；
-  生成器与 codemod 早已删除，`GENERATED` 头是遗迹。
+- 内置素材**冻结**：`src/skin/catalog.ts`（1 个皮肤、106 个动作、2108 帧：105 个 20 帧动作 +
+  手烘的 8 帧跑姿 `yuandi-zuozhuan-benpao`）就是源头。帧在文件里用 base64 游程编码**打包**
+  （`skin/pixels.ts` 的 `packedDrawing`），运行时仍是 `Drawing`：`rows` getter 需要时才展开，
+  `spriteFor` 直接解包成 `Uint8Array`。每个动作的帧均匀采自 `preview/*.gif` 的整个循环（20 帧）；
+  播放节奏按旧的 5 档 `frameMs` 重映射到 **140/150/160/170/220 ms**（常规 3.4 s/轮 ≈ 源速 2.9×，
+  快速组下限 140 ms，睡眠 4.4 s/轮）—— 原样保留旧循环时长会让 10 s 源动画变成 4.5–8.3× 快进。
+  调色板、动作 id、状态表与跑姿沿用冻结版本。重新提取：
+  `node --experimental-strip-types tools/reextract-artwork.mjs <previewDir> [frames]`。
+- 内置动作的帧在 `catalog.ts` 里是按动作均匀采样的 20 帧（旧版只有 4 帧，播起来卡）；
+  `yuandi-zuozhuan-benpao` 是游戏跑姿，保留原来手工重烘 / 脚底对齐的 8 帧，不参与重采样。
 - 读取链：`documentOf(name)`（catalog + 用户 assignment 差异，按 store 修订 memo）→
   `resolveSkin()`（按 Artwork 身份 memo）→ `session.activeSkin()/bestSkin()`（同一份解析，
   两层直播层画的是同一个东西）→ `platform/surface.ts`。

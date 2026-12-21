@@ -50,7 +50,7 @@ src/
                no clock, no Math.random
   labels/      the two locales: ~3,200 speech lines each + the settings copy
   skin/        artwork model + wardrobe: geometry, pixel codec, library,
-               assignment diff, persistence, resolution, built-in catalog (14 MB)
+               assignment diff, persistence, resolution, built-in catalog (24 MB, packed)
   player/      pure playback: rotation policy, tick reducer, lead/follow channel
   platform/    host adapters: clock (rAF), visibility, raster, bitmaps, roam,
                the game's canvas driver, theme
@@ -106,7 +106,7 @@ one may carry `care`, the popup pet's tummy/mood: the meters and feeding were re
 so it is not read either — and not stripped, because a write merges a patch rather
 than rebuilding the document.)
 
-The artwork (14 MB of pixel data) is never stored — only a handful of action ids.
+The artwork (24 MB of packed pixel data) is never stored — only a handful of action ids.
 The diff is written against the authored assignment, so a state the user never
 touched keeps following the artwork.
 

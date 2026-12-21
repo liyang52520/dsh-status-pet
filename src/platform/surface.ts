@@ -309,7 +309,7 @@ export function startSurface(
     const bh = bitmap ? bitmap.height : frame.sprite.h * scale;
 
     // 只清「上一次画上去的那块」和「这一次要画的那块」——精确的脏矩形，不是整幅。
-    // 冻结 catalog 里没有任何一帧用到 dx/dy 也没有 prop（428/428 实测），所以这里
+    // 冻结 catalog 里没有任何一帧用到 dx/dy 也没有 prop（2108/2108 实测），所以这里
     // 的矩形就是位图矩形本身；`drawSprite` 的 prop 路径也画在同一张位图里。
     if (drawnW > 0 && drawnH > 0) ctx.clearRect(drawnDx, drawnDy, drawnW, drawnH);
     if (drawnDx !== dx || drawnDy !== dy || drawnW !== bw || drawnH !== bh) {

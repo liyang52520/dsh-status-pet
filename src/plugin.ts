@@ -22,7 +22,7 @@ export const DOCK_ORDER = -1000;
 /** Run `fn` once, as soon as the host is past its first paint (or idle), never
  *  inside the caller's factory.
  *
- *  Fetching + evaluating the 13.8 MB artwork chunk is the single most expensive
+ *  Fetching + evaluating the 24 MB artwork chunk is the single most expensive
  *  thing this plugin does, and it used to start synchronously in the module
  *  factory — competing with the dock's first paint and the user's first
  *  keystrokes on exactly the low-end machine this is meant to help.  The pet

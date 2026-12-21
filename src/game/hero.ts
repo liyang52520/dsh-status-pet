@@ -56,15 +56,18 @@ export interface Hero {
 //     跳，直接贴的话每换一次腿人就上下抖 1–2 px。 烘焙时按帧各自的包围盒下沿对齐到
 //     109，于是"包围盒不一样高、脚落在同一行"这件事是数据保证的，不靠运气。
 //     退路仍是 `pangxie-zoulu` 的帧 0 / 1（两帧也够读成跑）。
-//   · 跳：`beixiayitiao-zhamao`（被吓一跳炸毛）的帧 1 —— 她整个人离地、头发扬起，
-//     是素材里离地感最强的一帧。 退路是"跳跃抓碎头顶物品"的帧 2。
+//   · 跳：`beixiayitiao-zhamao`（被吓一跳炸毛）的帧 5 —— 20 帧重采样网格的第 5 帧
+//     （源 gif 第 30 帧，也就是旧 4 帧版的帧 1）：她整个人离地、头发扬起，是素材里
+//     离地感最强的一帧。 退路是"跳跃抓碎头顶物品"的同索引帧。
 //   · 摔：`gongzuozhuangtai-chuitou-tanqi-maohan`（垂头叹气冒汗）的帧 0，一眼看得出
 //     是"撞了"。
 const RUN_IDS = ['yuandi-zuozhuan-benpao', 'pangxie-zoulu', 'yuandi-piaofu-tabu', 'gongzuozhuangtai-yuandi-duobu-zhangwang'];
-/** 一个动作最多挑这么多帧来跑：`skin/model.ts` 的 MAX_FRAMES 就是 8。 */
+/** 跑姿最多挑这么多帧来跑：8 帧 ≈ 一个完整的迈步周期。 */
 const RUN_MAX = 8;
 const JUMP_IDS = ['beixiayitiao-zhamao', 'yuandi-tiaoyue-zhuasui-touding-wupin'];
-const JUMP_FRAME = 1;
+/** 被吓一跳炸毛的动作现在有 20 帧（重采样自 120 帧源 gif），她整个人离地、
+ *  头发扬起的那一帧是第 5 帧（源 gif 第 30 帧 —— 旧 4 帧版里的帧 1）。 */
+const JUMP_FRAME = 5;
 const DEAD_IDS = ['gongzuozhuangtai-chuitou-tanqi-maohan', 'fen-wen-bu-sheng'];
 const DEAD_FRAME = 0;
 const IDLE_ID = 'idle';

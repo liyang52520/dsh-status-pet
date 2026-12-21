@@ -17,10 +17,11 @@ export const TUNING = {
   stateMinDwellMs: 150,
   /**
    * 一个动作连演多少遍（乐句）才换下一个。 一遍就是一次完整的 ping-pong
-   * 表演（见 player/phrase.ts），约 2.1–3.9 s，所以 2 遍 ≈ 6–9 s 一个动作 ——
-   * 比旧的逐循环重掷从容得多，又不会让一个动作演到让人以为卡住了。
+   * 表演（见 player/phrase.ts），20 帧后约 5.1–8.0 s —— 一遍本身就是完整表演，
+   * 所以至少演 1 遍，再按 `playJitter` 随机多演 1 遍（50%），一个动作约 5–16 s。
+   * 比旧的逐循环重掷从容，又不会把一个动作拖到十几秒。
    */
-  minPlays: 2,
+  minPlays: 1,
   /** 最多再随机多演几遍，节奏才不机械。 */
   playJitter: 1,
   /** 一段乐句把最高点（正序最后一帧）多停多久，占该帧时长的比例。 */
@@ -47,7 +48,7 @@ export const TUNING = {
   sceneActions: [3, 5] as const,
   /**
    * How long one speech line is held before the player draws the state's next
-   * one.  Deliberately its own knob: an animation cycle is 1.2–3.4 s and text
+   * one.  Deliberately its own knob: an animation cycle is 2.8–4.4 s and text
    * that fast cannot be read.  A state CHANGE and a change of the facts
    * signature (a new tool, unread flipping) bypass the dwell.
    */

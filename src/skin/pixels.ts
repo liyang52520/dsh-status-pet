@@ -9,8 +9,16 @@
 // knows nothing about skins or states.  `validate.ts` reuses the same nibble
 // table so a pixel is decoded in exactly one way, and `resolve.ts` reuses
 // `blankRows` so "a blank canvas" has exactly one definition.
+//
+// Built-in frames are PACKED in `catalog.ts` (run-length pairs, base64) so a
+// 20-frame action costs about as much source as the old 4-frame one while
+// keeping the runtime contract untouched: `packedDrawing` returns a `Drawing`
+// whose `rows` getter materializes the canonical two-character rows on demand,
+// and `spriteFor` reads the packed stream straight into a `Uint8Array` without
+// ever building row strings.
 
-import type { PixelSource, Prop, Sprite } from './model.ts';
+import type { Drawing, PixelSource, Prop, Sprite } from './model.ts';
+import { FACE } from './geometry.ts';
 
 /** How many characters one pixel takes in a row. */
 export const PIXEL_CHARS = 2;
@@ -48,7 +56,7 @@ export function blankRows(size: number): string[] {
 /** Parse pixel rows into a flat Uint8Array of palette indices.
  *
  *  The hot path of the whole wardrobe: one 128px face is 16,384 pixels and a
- *  skin carries ~424 frames, so this reads a pixel's two characters straight out
+ *  skin carries ~2100 frames, so this reads a pixel's two characters straight out
  *  of the string through the nibble table — no per-pixel `slice`, no `parseInt`
  *  — and allocates nothing per pixel. */
 export function parseRows(rows: string[]): { w: number; h: number; px: Uint8Array } {
@@ -72,6 +80,104 @@ export function parseRows(rows: string[]): { w: number; h: number; px: Uint8Arra
   return { w, h, px };
 }
 
+// ── packed built-in frames ──
+//
+// One frame is encoded row by row as pairs of bytes: `(run length 1..size,
+// palette index 0..255)`, then base64'd.  The face is 128 px, so a run fits in
+// a byte and a palette index fits in a byte; decoding is a single fill per run.
+//
+// The packed source is held in a WeakMap keyed by the `Drawing` object, while
+// `rows` stays a normal enumerable getter so validation, spreads and any
+// consumer that expects `string[]` keep working.  Decoding is deliberately not
+// memoized on the getter: `spriteFor` uses the packed fast path and caches the
+// parsed `Sprite`, so the row strings only exist while a validator walks them.
+
+const PACKED = new WeakMap<object, string>();
+
+const B64 = new Int16Array(128).fill(-1);
+{
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  for (let i = 0; i < alphabet.length; i++) B64[alphabet.charCodeAt(i)] = i;
+}
+
+function decodeBase64(text: string): Uint8Array {
+  const out = new Uint8Array(Math.ceil((text.length * 3) / 4));
+  let at = 0;
+  let acc = 0;
+  let bits = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 61) break; // '='
+    const value = code < 128 ? B64[code] : -1;
+    if (value < 0) continue;
+    acc = (acc << 6) | value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[at++] = (acc >> bits) & 255;
+      acc &= (1 << bits) - 1;
+    }
+  }
+  return out.subarray(0, at);
+}
+
+/** One packed byte stream → a `size`-pixel square of palette indices. */
+function unpackIndices(encoded: string, size: number): Uint8Array {
+  const bytes = decodeBase64(encoded);
+  const px = new Uint8Array(size * size);
+  let p = 0;
+  for (let y = 0; y < size; y++) {
+    const base = y * size;
+    let x = 0;
+    while (x < size) {
+      const run = bytes[p++];
+      const value = bytes[p++];
+      if (!(run > 0) || x + run > size || value === undefined) throw new Error('packed frame is corrupt');
+      px.fill(value, base + x, base + x + run);
+      x += run;
+    }
+  }
+  return px;
+}
+
+const HEX_PIXEL: string[] = Array.from({ length: 256 }, (_, i) => (i === 0 ? TRANSPARENT : hexPixel(i)));
+
+/** A packed frame as canonical rows (each pixel two characters). */
+function packedRows(encoded: string): string[] {
+  const size = FACE.size;
+  const bytes = decodeBase64(encoded);
+  const rows = new Array<string>(size);
+  let p = 0;
+  for (let y = 0; y < size; y++) {
+    let row = '';
+    let x = 0;
+    while (x < size) {
+      const run = bytes[p++];
+      const value = bytes[p++];
+      if (!(run > 0) || x + run > size || value === undefined) throw new Error('packed frame is corrupt');
+      row += HEX_PIXEL[value].repeat(run);
+      x += run;
+    }
+    rows[y] = row;
+  }
+  return rows;
+}
+
+/** Build the `Drawing` for one packed frame.  Same shape as an authored
+ *  drawing; `rows` materializes on read, and `spriteFor` takes the fast path. */
+export function packedDrawing(encoded: string): Drawing {
+  const drawing = {} as Drawing;
+  Object.defineProperty(drawing, 'rows', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return packedRows(encoded);
+    },
+  });
+  PACKED.set(drawing, encoded);
+  return drawing;
+}
+
 function parseProp(prop: Prop): NonNullable<Sprite['prop']> {
   const p = parseRows(prop.rows);
   return { w: p.w, h: p.h, px: p.px, x: prop.x, y: prop.y };
@@ -79,7 +185,10 @@ function parseProp(prop: Prop): NonNullable<Sprite['prop']> {
 
 /** Parse one face into a flat sprite. */
 export function parseSprite(source: PixelSource): Sprite {
-  const { w, h, px } = parseRows(source.rows);
+  const packed = PACKED.get(source as object);
+  const { w, h, px } = packed === undefined
+    ? parseRows(source.rows)
+    : { w: FACE.size, h: FACE.size, px: unpackIndices(packed, FACE.size) };
   const sprite: Sprite = { w, h, px, dx: source.dx || 0, dy: source.dy || 0 };
   if (source.prop) sprite.prop = parseProp(source.prop);
   return sprite;

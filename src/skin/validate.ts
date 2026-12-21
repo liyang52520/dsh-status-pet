@@ -1,7 +1,7 @@
 // The built-in artwork's invariant check.
 //
-// The artwork is AUTHORED (the 15 MB catalog produced by a one-shot pairing
-// codemod), so a hand-edit to a built-in action needs a safety net.  This module
+// The artwork is AUTHORED (the 24 MB packed catalog produced by a one-shot
+// pairing codemod), so a hand-edit to a built-in action needs a safety net.  This module
 // re-checks the document the way the renderer reads it — full-face rows, legal
 // palette indices, a required drawing per frame, an idle assignment that
 // actually names an action — so a botched edit fails the suite instead of

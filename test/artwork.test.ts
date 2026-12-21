@@ -1,5 +1,5 @@
 // The artwork gate.  `skin/validate.ts` had NO caller after the test suite was
-// deleted, so a hand-edit to the 15 MB catalog shipped unchecked — this is the
+// deleted, so a hand-edit to the 24 MB catalog shipped unchecked — this is the
 // caller.  It is the slowest test file (the catalog is huge); that is the price of
 // checking the data that the renderer trusts.
 
@@ -15,6 +15,7 @@ import { MAX_FRAMES, MAX_SELECTION, MIN_FRAME_MS, MAX_FRAME_MS } from '../src/sk
 import type { Action } from '../src/skin/model.ts';
 import { resolveSkin, resolveActionSkin, blankSkin } from '../src/skin/resolve.ts';
 import type { ResolvedState } from '../src/skin/resolve.ts';
+import { parseRows, spriteFor } from '../src/skin/pixels.ts';
 import { FACE, RESIDENT_CROP } from '../src/skin/geometry.ts';
 
 test('the shipped catalog passes its own invariant check', () => {
@@ -22,6 +23,20 @@ test('the shipped catalog passes its own invariant check', () => {
   for (const [name, art] of Object.entries(CATALOG)) {
     const problems = validateArtwork(art);
     assert.deepEqual(problems, [], `${name} fails validation: ${problems.join('; ')}`);
+  }
+});
+
+test('packed frames: the rows getter and the sprite fast path decode the same pixels', () => {
+  // `catalog.ts` stores frames packed; `rows` (used by validators / spreads) and
+  // `spriteFor` (the renderer's path) are two decoders over the same stream.
+  for (const art of Object.values(CATALOG)) {
+    for (const action of art.actions) {
+      for (const frame of [action.frames[0], action.frames[action.frames.length - 1]]) {
+        const parsed = parseRows(frame.art.rows);
+        const sprite = spriteFor(frame.art);
+        assert.deepEqual(parsed.px, sprite.px, `${action.id}: packed rows 与 sprite 解码不一致`);
+      }
+    }
   }
 });
 
@@ -84,7 +99,9 @@ test('the Resident window trims prop edges, and never becomes a butcher', () => 
   // 状态栏只画画布中间那 3/5（RESIDENT_CROP）—— 这一条**不是**"永不裁切"：用户明确
   // 要的是"有损但看得清"。 它钉住的是损失的**量级**。 冻结素材实测：
   //   角色本人（含手持物）在 ±48 以内，窗口正好 ±48 —— 她一刀不切；
-  //   51/106 个动作的道具/特效被切，最狠 16 px（窗口的 1/6，约 3.3 CSS px）。
+  //   65/106 个动作的道具/特效被切，最狠 16 px（窗口的 1/6，约 3.3 CSS px）。
+  // 20 帧/动作比旧的 4 帧采样多露出了动作中段的道具/特效，被切的动作从 51 个变成
+  // 65 个，但最狠的一刀没有变（仍是 16 px）。
   // 哪天重新烘焙素材、把角色或道具铺得更开，这一条会先失败 —— 那时要么放宽
   // RESIDENT_CROP，要么承认会被切掉一大块，别让它悄悄发生。
   const spec = FACE;
@@ -109,7 +126,7 @@ test('the Resident window trims prop edges, and never becomes a butcher', () => 
   assert.ok(widest <= center, `content reached ${widest}px from the centre, past the canvas edge`);
   assert.ok(widest > half, 'nothing reaches the window edge — the trim would be pointless');
   assert.ok(worst <= 16, `the window now cuts ${worst}px into an action (allowed: 16)`);
-  assert.ok(clipped <= 56, `${clipped} actions lose pixels (allowed: 56)`);
+  assert.ok(clipped <= 65, `${clipped} actions lose pixels (allowed: 65)`);
   assert.ok(clipped > 0, 'if nothing is clipped any more, tighten RESIDENT_CROP and update this gate');
 });
 
@@ -148,7 +165,7 @@ test('the assignment table covers every state with actions the library owns', ()
     for (const state of STATE_NAMES) {
       assert.ok(art.states[state], `${name}: ${state} has no assignment (it would silently follow idle)`);
     }
-    // An action nothing plays is dead weight in a 15 MB chunk.
+    // An action nothing plays is dead weight in a 24 MB chunk.
     const orphans = [...ids].filter((id) => !assigned.has(id));
     assert.deepEqual(orphans, [], `${name}: actions no state plays`);
   }
@@ -220,7 +237,7 @@ test('a blank skin is always renderable (what the dock shows before the chunk la
 });
 
 test('validateArtwork rejects a half-migrated frame whose art still carries a face key', () => {
-  // The 15 MB catalog is rewritten in place from `{ avatar, body? }` to a plain
+  // The 24 MB catalog is rewritten in place from `{ avatar, body? }` to a plain
   // drawing.  A half-finished migration — the body moved to `art` but the old
   // wrapper key left behind — must be an ERROR, not a shape the validator quietly
   // tolerates: `Frame.art` is a `Drawing` now and `validate.ts` keeps a closed key

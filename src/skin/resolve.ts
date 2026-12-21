@@ -51,7 +51,7 @@ export interface ResolvedAnimation {
    *  `cycleMsOf` falls back to the sum. */
   totalMs?: number;
   /** 每帧的**累计起点**：`starts[i]` = 第 i 帧开始播放时已过去的 ms，`starts[0] = 0`。
-   *  逐帧扫描定位本来就是 O(帧数)（≤8），但限期调度还得回答「**下一帧边界**离现在
+   *  逐帧扫描定位本来就是 O(帧数)（≤20），但限期调度还得回答「**下一帧边界**离现在
    *  多远」，那需要一个能直接读的边界表。 同样只算一次。 */
   starts?: number[];
 }

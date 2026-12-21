@@ -4,9 +4,10 @@ import { defineConfig } from 'tsdown';
 // Two artifacts, TWO builds — never one code-splitting build:
 //
 //   client.js          the plugin (code)
-//   client.artwork.js  the built-in frames (data, baked from raw art whose
-//                      generator is no longer in the repo), fetched on demand
-//                      via the module loader's require.async('./client.artwork.js')
+//   client.artwork.js  the built-in frames (packed data, re-extractable with
+//                      tools/reextract-artwork.mjs from the source preview GIFs)
+//                      fetched on demand via the module loader's
+//                      require.async('./client.artwork.js')
 //
 // The client module loader fetches each with a plain <script> tag (a classic
 // script, no ESM), so each output must be a self-contained IIFE that
@@ -37,9 +38,9 @@ export default defineConfig([
   // low-end machine pays before the dock can even mount.  Minifying shrinks the
   // shipped bytes (~250 kB expected) and, measured, costs the build ~6 ms.
   { ...shared, name: 'client', entry: { client: 'src/index.ts' } },
-  // The artwork CHUNK: deliberately NOT minified.  It is 14 MB of pure data
-  // (`CATALOG`, a frozen object literal) already fetched on demand after the
-  // first paint — there are no identifiers worth shortening, the gzip'd transfer
-  // would not move, and running the minifier over 14 MB makes the build crawl.
+  // The artwork CHUNK: deliberately NOT minified.  It is ~24 MB of packed frame
+  // data (`CATALOG`, base64 RLE frames + a tiny decoder) already fetched on
+  // demand after the first paint — the minifier cannot shrink base64, and
+  // running it over 24 MB only makes the build crawl.
   { ...shared, name: 'artwork', entry: { 'client.artwork': 'src/artwork.ts' }, minify: false },
 ]);
