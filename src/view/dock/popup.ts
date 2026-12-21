@@ -14,38 +14,33 @@
 // What is new is a **screen with pages and three keys**, i.e. the mechanism of a
 // virtual pet rather than a decoration that happens to look like one:
 //
-//   A 抚摸  → the petting reaction + the mood meter up (view/dock/care.ts)
-//   B 状态  → the LCD flips to the info page: the real status, the action she
-//             is playing right now, and both meters.  Nothing invented.
+//   A 抚摸  → the petting reaction (the petted animation + hearts), reported
+//             back to the dock so the animation and the caption stay in step
+//   B 状态  → the LCD flips to the info page: the real status and the action
+//             she is playing right now.  Nothing invented.
 //   C 游戏  → a REAL game on the LCD: a dino runner.  Space / ↑ / W jumps,
 //             tap the screen jumps, the score is the distance, the high score
 //             survives a reload (view/dock/record.ts).  Its rules are
 //             src/game/engine.ts (pure, unit-tested); src/platform/game.ts
 //             draws it on the same shared clock as everything else.
 //
-// Feeding did not go away with the third key: the tummy meter itself is the
-// button (`.status-pet-tama-meter.feed`), because "she is hungry — press C to
-// feed her" stopped being true the moment C became 游戏.
-//
-// The two meters are the pet's OWN condition (饱食 / 心情) and are deliberately
-// kept off the status page's job: the truth about the agent is `props.status`,
-// the LCD's condition bars are about her.  Feeding is also the one moment the
-// LCD stops mirroring the dock (a 2.2 s local animation) and then hands the
-// take straight back — the caption never changes, because the dock still owns
-// the line.
+// There are no care meters: 饱食 / 心情 were taken off the device, and feeding
+// (which lived on the 饱食 bar) went with them.  Petting is the one interaction
+// the toy keeps, and it changes nothing but the animation — there is no level
+// to raise, no decay to race.
 //
 // And she **walks**: `behavior/roam.ts` decides where she is on the ground,
 // `platform/roam.ts` writes that as a transform, and while her legs are moving
-// the LCD plays one of her own walk actions instead of mirroring the dock
-// (exactly the deal feeding makes).  She is held in place — not re-centred —
-// while a reaction plays, while she eats, on the info page and while the dock
-// says she is asleep, so petting her in the middle of a walk stops her where
-// she stands and she carries on from there.  `prefers-reduced-motion` keeps her
-// in the middle: that is the one switch that turns the walk off entirely.
+// the LCD plays one of her own walk actions instead of mirroring the dock.
+// She is held in place — not re-centred — while a reaction plays, on the info
+// page and while the dock says she is asleep, so petting her in the middle of a
+// walk stops her where she stands and she carries on from there.
+// `prefers-reduced-motion` keeps her in the middle: that is the one switch that
+// turns the walk off entirely.
 //
 // Geometry: the screen is the fixed-width line box plus a bezel, so the panel
 // keeps the width it always had, and the pet inside shrinks (LCD_ZOOM) to make
-// room for the meter row, the info page and the keys.
+// room for the info page, the game and the keys.
 
 import { React, h } from '../../platform/deps.ts';
 import { LCD_ZOOM } from '../../skin/geometry.ts';
@@ -66,15 +61,10 @@ import type { RoamHandle } from '../../platform/roam.ts';
 import { startGame } from '../../platform/game.ts';
 import type { GameHandle } from '../../platform/game.ts';
 import type { GamePhase } from '../../game/engine.ts';
-import { CARE, eatActionFor, noteFed, notePetted, readCare } from './care.ts';
 import { noteBest, readBest } from './record.ts';
 
 /** Module-level so its identity is stable (see pet-canvas.ts). */
 const BEST_SOURCE: SkinSource = { kind: 'best' };
-
-/** 喂食动作演多久：吃的循环普遍 1.5~2.5s，这段刚好够看完一口。 到点把 take 交回
- *  给 dock —— 弹窗重新镜像 dock 那一帧，中间不留一个自己的播放器。 */
-const FEED_MS = 2200;
 
 /** 三颗键，A 在左：顺序固定，肌肉记忆才立得住。 */
 const KEYS = [
@@ -89,21 +79,6 @@ type TamaPage = 'pet' | 'status' | 'game';
 
 /** 跳跃键。 空格、上箭头、W 都认 —— 和真机那局一样，一只手放哪儿都能玩。 */
 const JUMP_KEYS = new Set([' ', 'Spacebar', 'ArrowUp', 'w', 'W']);
-
-/** 一条仪表：标签 + 轨道 + 填充。 纯函数（不是组件），元素树因此是平的。 */
-function meter(label: string, value: number, low: string, isLow: boolean) {
-  const pct = Math.round(value);
-  return h('span', {
-    className: 'status-pet-tama-meter' + (isLow ? ' low' : ''),
-    role: 'img',
-    'aria-label': label + ' ' + pct + '%',
-    title: low,
-  },
-    h('span', { className: 'status-pet-tama-meter-label' }, label),
-    h('span', { className: 'status-pet-tama-meter-track' },
-      h('i', { className: 'status-pet-tama-meter-fill', style: { width: pct + '%' } }))
-  );
-}
 
 export function DockPopup(props: {
   panelRef: unknown;
@@ -134,27 +109,18 @@ export function DockPopup(props: {
     if (node && typeof node.focus === 'function') node.focus();
   }, []);
 
-  // ── 换皮（或换分配）要重算两样东西：液晶的缩放，和"吃"该演哪个动作 ──
+  // ── 换皮（或换分配）要重算走路动作：它来自她自己的库 ──
   // 订阅的是那一个 skin-changed 事件（同标签页写盘、跨标签页、artwork chunk 落地
-  // 都走它），所以这里不会每帧重算，也不会在换皮后继续用旧皮肤的吃动作。
+  // 都走它），所以这里不会每帧重算，也不会在换皮后继续用旧皮肤的走路动作。
   const [skinRev, setSkinRev] = React.useState(0);
   React.useEffect(() => onSkinChange(() => setSkinRev((rev) => rev + 1)), []);
 
   const skin = bestSkin();
   // 全身那一张画按 1:4 → 32 CSS px 的画 —— 只有一张脸了，没有退路。
   const lcdZoom = LCD_ZOOM;
-  const eatId = eatActionFor(skin.name);
   // 走路动作也来自她自己的库；没有迈腿动作的皮肤就不走（见 skin/walk.ts）。
   // `skinRev` 是依赖：artwork chunk 落地时皮肤**名字**没变，但库从空变成了有。
   const walkId = React.useMemo(() => walkActionFor(skin.name), [skin.name, skinRev]);
-
-  // ── 仪表：按分钟动，所以不需要每帧算 ──
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), CARE.tickMs);
-    return () => clearInterval(timer);
-  }, []);
-  const meters = readCare(now);
 
   // ── 一页纸：宠物页（默认）、信息页、游戏页 ──
   const [page, setPage] = React.useState<TamaPage>('pet');
@@ -162,16 +128,6 @@ export function DockPopup(props: {
   // 舞台：量宽度的盒子（走路用它算可走范围，游戏用它算逻辑宽度）。 它自己在下面渲染，
   // 但两个驱动都只在这一层闭包里用它，所以先声明。
   const stageRef = React.useRef<HTMLDivElement | null>(null);
-
-  // ── 喂食：一段有开始有结束的本地动画 ──
-  // 时间戳是"正在吃"的唯一真相：非 null 就切到吃动作 + 食物，到点自己收。
-  const [feedAt, setFeedAt] = React.useState<number | null>(null);
-  React.useEffect(() => {
-    if (feedAt === null) return;
-    const timer = setTimeout(() => setFeedAt(null), FEED_MS);
-    return () => clearTimeout(timer);
-  }, [feedAt]);
-  const feeding = feedAt !== null && eatId !== null;
 
   // ── 游戏：舞台换成一块 canvas，规则在 game/engine.ts，画在 platform/game.ts ──
   const gameRef = React.useRef<HTMLCanvasElement | null>(null);
@@ -246,9 +202,9 @@ export function DockPopup(props: {
   const [walking, setWalking] = React.useState(false);
 
   // 什么时候**允许**走：睡着的宠物不该在屏上巡逻；信息页上她已经藏起来了（位置还在
-  // 继续跑的话，翻回来她会出现在别处）；喂食和抚摸反应都要她站定。 这些全都只是
+  // 继续跑的话，翻回来她会出现在别处）；抚摸反应要她站定。 这些全都只是
   // **暂停**而不是重置 —— 驱动保留她此刻站的地方（见 platform/roam.ts）。
-  const roamActive = page === 'pet' && !feeding && !reaction
+  const roamActive = page === 'pet' && !reaction
     && walkId !== null && props.state !== 'sleep';
   const roamHold = React.useRef(true);
   /** 驱动的唤醒器（可调用的 disposer + `wake()`）：暂停翻转时用。 存 ref 而不是
@@ -287,8 +243,7 @@ export function DockPopup(props: {
   }, [walkId, lcdZoom, reduced]);
 
   // 走路的这几十秒里，液晶演她自己的走路动作，而不是镜像 dock —— 跑起来的人不会同时
-  // 在原地"待机呼吸"。 这和喂食是同一种交易：一段本地动画（这里是本地**位移**）结束
-  // 就把 take 交回给 dock，dock 仍然独占台词。
+  // 在原地"待机呼吸"。 这段本地**位移**结束就把 take 交回给 dock，dock 仍然独占台词。
   const walkSource: SkinSource | null = walking && roamActive && walkId
     ? { kind: 'action', skin: skin.name, actionId: walkId }
     : null;
@@ -309,10 +264,7 @@ export function DockPopup(props: {
   }, [props.actionId, skin.name]);
 
   function pet() {
-    const at = Date.now();
     react('petted');
-    setNow(at);
-    notePetted(at);
     if (props.onPet) props.onPet();
   }
 
@@ -335,52 +287,12 @@ export function DockPopup(props: {
     setPage((current) => (current === 'game' ? 'pet' : 'game'));
   }
 
-  /** 喂她。 第三颗键变成游戏之后，入口挪到了**饱食那条仪表**上（它本来就是她的
-   *  肚子，点它喂饭比再占一颗键更直白）。 返回是否是这次点按真的喂了 —— 舞台上的
-   *  点击靠它决定"这一下算喂还是算跳"。 */
-  function feed(): boolean {
-    if (!eatId) return false;
-    const at = Date.now();
-    setNow(at);
-    setPage('pet');
-    // 先记饱食、再开动画：写盘会广播 skin-changed，这个弹窗因此立刻重渲染一次，
-    // 仪表和食物是同一帧出现的。
-    noteFed(at);
-    setFeedAt(at);
-    return true;
-  }
-
   function onPanelClick() {
     // 游戏页上点面板不再是"摸她"：那一下要么落在舞台上（跳），要么落空。 一局正在跑的
     // 时候顺手摸一下，等于把"点屏幕 = 跳"变成两个意思。
     if (page === 'game') return;
     pet();
   }
-
-  // 喂饭的入口：饱食那条仪表本身就是按钮。 第三颗键让给游戏之后，"按 C 喂她"就不再
-  // 成立 —— 与其留一句假话，不如把她肚子上那根条变成真的能按的东西（`role=button`
-  // + 键盘可达）。 没有吃动作的皮肤也照样喂：仪表动、不放动画，和以前一样。
-  const hud = h('div', { className: 'status-pet-tama-hud' },
-    h('span', {
-      className: 'status-pet-tama-meter-slot',
-      role: 'button',
-      tabIndex: 0,
-      'aria-label': t('tama.feed'),
-      title: t('tama.feed'),
-      onClick: (e: { stopPropagation: () => void }) => {
-        e.stopPropagation();
-        feed();
-      },
-      onKeyDown: (e: { key: string; stopPropagation: () => void; preventDefault: () => void }) => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        e.preventDefault();
-        e.stopPropagation();
-        feed();
-      },
-    },
-      meter(t('tama.meter.full'), meters.full, t('tama.hungry'), meters.hungry)),
-    meter(t('tama.meter.joy'), meters.joy, t('tama.lonely'), meters.lonely)
-  );
 
   // 信息页和游戏页都把宠物**藏起来**（`visibility`，不卸载）：卸载会重绑 surface、把
   // 动画从头开始，回到宠物页还得等一拍才跟上 dock。 两页也都收起那条地面线 —— 信息页
@@ -396,18 +308,15 @@ export function DockPopup(props: {
       // surface 管，两层互不打架。
       h('div', { ref: roamRef, className: 'status-pet-tama-roam' },
         h(PetCanvas, {
-          source: feeding
-            ? { kind: 'action', skin: skin.name, actionId: eatId } as SkinSource
-            : walkSource || BEST_SOURCE,
+          source: walkSource || BEST_SOURCE,
           state: props.state,
-          follow: !feeding && !walkSource,
-          reaction: (!feeding && reaction) || undefined,
+          follow: !walkSource,
+          reaction: reaction || undefined,
           zoom: lcdZoom,
           interactive: false,
           className: 'status-pet-tama-pet',
         }))),
-    feeding ? h('span', { className: 'status-pet-tama-food', 'aria-hidden': 'true' }) : null,
-    !feeding && reaction === 'petted'
+    reaction === 'petted'
       ? h('span', { className: 'status-pet-tama-hearts', 'aria-hidden': 'true' },
           h('i', { key: 'a' }), h('i', { key: 'b' }), h('i', { key: 'c' }))
       : null,
@@ -476,7 +385,6 @@ export function DockPopup(props: {
   },
     h('div', { className: 'status-pet-tama' },
       h('div', { className: 'status-pet-tama-screen' },
-        hud,
         stage,
         h('div', { ref: scroll.boxRef, className: 'status-pet-popup-title' },
           h('span', {

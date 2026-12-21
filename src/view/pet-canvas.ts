@@ -187,7 +187,7 @@ export function PetCanvas(props: PetCanvasProps) {
   // 在**第一次真要画**时分配 —— 那时它已经被观察器证明可见了。 挂载即分配的 200 块
   // 画布是 200 × 100KB ≈ 20MB，只为了给看不见的行留位置。
   //
-  // 这一档必须是**挂载时定死的**：`follow`/`lead` 会在喂食、走路、换页时翻转，跟着变
+  // 这一档必须是**挂载时定死的**：`follow`/`lead` 会在走路、换页时翻转，跟着变
   // 的话 React 会把 width/height 属性改回 1×1 —— 等于每翻一次页白清一次画布。
   const initScale = props.scale ?? 1;
   const pw = FACE.canvasW * initScale;

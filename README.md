@@ -3,16 +3,16 @@
 A tiny pixel-art whale maid who lives in the DSH composer dock and shows you
 what your agent is doing — sleeping, thinking, running tools, waiting for your
 approval, or just being done.  Click her and a little **Tamagotchi** pops up: a
-green screen with two care meters, three keys (A 抚摸 / B 状态 / **C 游戏**) and the
-same animation the dock is playing, scaled down to fit the screen.  C is a real
+green screen with her body, the line she is saying, three keys (A 抚摸 / B 状态 /
+**C 游戏**) and the same animation the dock is playing, scaled down to fit the screen.  C is a real
 game: a Chrome-dino-style endless runner on the LCD **whose player is her** — the
 run/jump/crash poses are cropped out of her own action library (`src/game/hero.ts`),
 mirrored to face right, so changing the skin changes the runner.  One key
 (Space / ↑ / W, or a tap) starts, jumps and restarts, the cacti come faster as the
-score climbs, and your high score survives a reload.  Feeding did not disappear
-with that key: the 饱食 bar itself is now the button.  She also **walks**: the body
-travels along the LCD's ground line, turns to face the way it goes, and stops where
-it stands when you pet her, feed her or flip the page.
+score climbs, and your high score survives a reload.  There are **no care meters and
+no feeding** — petting is the toy's one interaction, and it changes nothing but the
+animation.  She also **walks**: the body travels along the LCD's ground line, turns
+to face the way it goes, and stops where it stands when you pet her or flip the page.
 
 ---
 
@@ -21,7 +21,7 @@ it stands when you pet her, feed her or flip the page.
 | Where | Size | What |
 |---|---|---|
 | Dock pill | 16 CSS px of art | the pet as a pure status read-out |
-| Click popup | 32 CSS px of art | the pet's machine: LCD + care meters + 3 keys + info page + the game |
+| Click popup | 32 CSS px of art | the pet's machine: LCD + caption + 3 keys + info page + the game |
 | Settings tab | 1:1 / LIVE_ZOOM | skin cards, state ↔ action assignment, the action viewer |
 
 ---
@@ -44,7 +44,7 @@ src/
   platform/    host adapters: clock (rAF), visibility, raster, bitmaps, roam,
                the game's canvas driver, theme
   view/        React: PetCanvas (the ONE playing element), dock (pill + the
-               Tamagotchi popup + its pure care module), settings
+               Tamagotchi popup), settings
 test/          the gate: node --test over the pure layers (no browser)
 ```
 
@@ -79,23 +79,20 @@ game feels under your fingers — is the manual checklist in `AGENTS.md`.
 ```json
 { "v": 1, "skin": "whale-chan",
   "assignments": { "whale-chan": { "tool": ["xie-daima"] } },
-  "care": { "full": 89, "fullAt": 1792144943818, "joy": 77, "joyAt": 1792144781551 },
   "game": { "best": 42 } }
 ```
 
 That is the whole document: which skin, which of its own actions each state plays,
-how the pet herself is doing, and your best run at the dino game.  (An older install's JSON may still carry `dockText`
+and your best run at the dino game.  (An older install's JSON may still carry `dockText`
 / `dockLineWidth` — the status-bar line's placement and width.  Those two settings were
-deleted when the status bar became animation-only; nothing reads them.)
+deleted when the status bar became animation-only; nothing reads them.  A still older
+one may carry `care`, the popup pet's tummy/mood: the meters and feeding were removed,
+so it is not read either — and not stripped, because a write merges a patch rather
+than rebuilding the document.)
 
 The artwork (14 MB of pixel data) is never stored — only a handful of action ids.
 The diff is written against the authored assignment, so a state the user never
 touched keeps following the artwork.
-
-`care` is the popup pet's own tummy/mood: a level plus **the instant that level
-was recorded**, so it never needs a timer — closing the popup, reloading or
-coming back tomorrow all read the same honest number (see `view/dock/care.ts`).
-It says nothing about the agent; the truth about the agent is the status line.
 
 `game.best` is the dino runner's high score — written only when a run beats it, so
 playing does not write the store on every crash.

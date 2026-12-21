@@ -25,20 +25,13 @@ export const en = {
   'settings.skins': 'Skin',
   'settings.skin.whale-chan': 'Whale-chan',
 
-  // ── the little machine in the popup: three keys, two meters, one info page
+  // ── the little machine in the popup: three keys, one info page
   //    (view/dock/popup.ts).  `tama.key.status` is NOT `settings.view.states`:
   //    one flips a page on the pet's screen, the other is the Workshop's axis.
   //    Separate keys, so editing one cannot silently retitle the other. ──
   'tama.key.pet': 'Pet',
   'tama.key.status': 'Status',
   'tama.key.game': 'Game',
-  'tama.meter.full': 'Fed',
-  'tama.meter.joy': 'Mood',
-  /** The feeding affordance (the tummy meter IS the button, now that C is the game). */
-  'tama.feed': 'Feed her',
-  /** The meters' hover text — only meaningful below the low threshold. */
-  'tama.hungry': 'She is hungry — click this bar to feed her',
-  'tama.lonely': 'She is lonely — press A to pet her',
   /** The game page: start hint, game-over hint, the canvas' accessible name. */
   'tama.game.start': 'Space / tap to jump',
   'tama.game.over': 'Ouch · {score}',

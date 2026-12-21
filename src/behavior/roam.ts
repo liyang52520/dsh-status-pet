@@ -25,7 +25,7 @@
 // 冻结数据），挑的是"腿在动"的那几个，挑不到就返回 null —— 那时弹窗宁可不走（滑行
 // 比站着还难看），这一条由调用方决定。
 
-/** 散步的旋钮。 和 CARE 一样，这是**宠物自己的时钟**，不放进 behavior/tuning.ts ——
+/** 散步的旋钮。 和 GAME 一样，这是**宠物自己的时钟**，不放进 behavior/tuning.ts ——
  *  调它不该改变她怎么谈论你的工作。 */
 export const ROAM = {
   /** 走得多快（CSS px/秒）。 液晶里能走的空当只有七十来 px，太快就不像散步了。 */
@@ -184,8 +184,8 @@ export function stepRoam(state: RoamState, input: RoamInput): RoamPose {
 
 // ── 走路演哪个动作 ──
 //
-// 和"吃"是同一套思路（view/dock/care.ts 的 EAT_ACTIONS）：挑**已经存在**的 id，
-// 挑不到就返回 null，绝不去求一个不存在的动作。 顺序就是偏好：螃蟹走路是横着迈步，
+// 挑**已经存在**的 id（和 skin/walk.ts 同一条纪律），挑不到就返回 null，绝不去求
+// 一个不存在的动作。 顺序就是偏好：螃蟹走路是横着迈步，
 // 最像"在走"；原地踏步与踱步张望次之 —— 这三个的腿都在动，只是源素材本身不具备
 // 位移，位移由上面那个状态机补上。
 export const WALK_ACTIONS: readonly string[] = [

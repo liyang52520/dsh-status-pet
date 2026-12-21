@@ -13,15 +13,15 @@ engine** — a recency window so she stops repeating herself, bursts and murmurs
 rhythm is not a metronome, **event reactions** to what YOU just did, **topic continuity**
 (same file / new file / the Nth one), and a mood that shifts with a losing or winning
 streak.  ~3,200 lines per locale.  Click it and a **Tamagotchi pops up**: an anchored
-panel whose screen holds two care meters, the pet's whole body and the same line the dock
+panel whose screen holds the pet's whole body and the same line the dock
 is saying, plus three keys — **A 抚摸 / B 状态 / C 游戏** — that actually do something, and C
 is a real game: a runner on the LCD **whose player is her**, with a high score that survives a reload.
 And she is not a looping animation standing in the middle of the screen: the body **walks**.
 `behavior/roam.ts` decides where she is on the LCD's ground, `platform/roam.ts` writes that
 position as a transform on its own layer, and while her legs move the LCD plays one of her own
-walk actions (the same deal feeding makes — the dock still owns the line).  She crosses the
+walk actions (the dock still owns the line).  She crosses the
 screen, turns to face the way she goes, and stops **where she stands** whenever you pet her,
-feed her, flip to the info page or the dock says she is asleep.
+flip to the info page or the dock says she is asleep.
 The Settings tab swaps **skins**, shows her
 whole **action library** one animation at a time, and lets you change **which of a
 skin's own actions each state plays**.
@@ -31,7 +31,7 @@ skin's own actions each state plays**.
 | Layer | Where | What lives here | Rendering |
 |---|---|---|---|
 | Resident | dock, far left | the pet itself — animation only, no line | the whole character — ONE 128 px drawing on a 160×160 backing, at `RESIDENT_ZOOM = 1/8` → **20 CSS px of box**, exactly the box the old 32 px avatar crop filled, so the status bar never changes size.  Inside that box it shows only the middle `RESIDENT_CROP = 3/5` of the canvas (a 33.33 px canvas clipped by a 20 px window, `overflow:hidden`) — **19.4 rather than 11.6 CSS px of character**.  `smooth`, not `pixelated`: 1:4.8 is a resample (surface.ts's `canvasAttrs`) |
-| Peek | the click popup — her little machine | the LCD: two care meters, the whole character on a ground line, **the speech line** (the only place it is displayed), the info page, **the game page**, and three keys | the same ONE 128 px drawing on a 160×160 backing, at `LCD_ZOOM` → **32 CSS px of art**; the game page draws its own 120×44 canvas — the player is HER, cropped from this same library (`game/hero.ts`) |
+| Peek | the click popup — her little machine | the LCD: the whole character on a ground line, **the speech line** (the only place it is displayed), the info page, **the game page**, and three keys | the same ONE 128 px drawing on a 160×160 backing, at `LCD_ZOOM` → **32 CSS px of art**; the game page draws its own 120×44 canvas — the player is HER, cropped from this same library (`game/hero.ts`) |
 | Workshop | Settings → Status Pet | skin cards, ONE axis **状态** / **动作** (the two display settings are gone — see below) | 动作 board at 1:1; every library row a PLAYING thumbnail at `LIVE_ZOOM` |
 
 ---
@@ -93,7 +93,7 @@ src/
     model.ts           Drawing / Frame / Action / Artwork + limits
     library.ts         action library reads + assignment mutations
     overrides.ts       user diff + sanitizer (applyDiff)
-    storage.ts         schema 1 + read/write (memoized by raw text); `care`
+    storage.ts         schema 1 + read/write (memoized by raw text); `game`
     tones.ts           action → tone side table (GENERATED), 106 entries
     registry.ts        built-in registry (the chunk installs here)
     documents.ts       documentOf / libraryOf (reads, memoized per store revision)
@@ -154,8 +154,7 @@ src/
                        feeds the popup only), popup.ts (the little
                        machine: LCD, the line as a caption, three keys, info page, AND
                        the walk — it owns the three refs the roam driver needs),
-                       care.ts (its pure guts: meters, sanitizer, which action counts
-                       as "eating"), record.ts (the game's high score: read + write,
+                       record.ts (the game's high score: read + write,
                        sanitized by game/engine.ts), anchor.ts (the popup's OWN placement +
                        outside-dismissal, pure `placeAnchoredPanel`/`isOutsideTarget`
                        plus the two hooks)
@@ -168,7 +167,7 @@ test/                       the gate (node --test, no browser, no deps) — one 
   labels / lines / pools / discourse      the copy contract and the speech engine
   facts / artwork / skin                  the state table, the catalog, the wardrobe
   player / scroll / clock                 playback, the caption box, the deadline clock
-  care / roam / game / game-driver        the toy: meters, the walk, the runner
+  roam / game / game-driver               the toy: the walk and the runner
   surface / bitmap / selection            the drivers, in pixels and in bytes
   anchor / deps                           the popup's placement and the host contract
 ```
@@ -279,7 +278,6 @@ Click the dock pill and you get her device — in **function**, not in silhouett
 LCD, three keys, and pages you can flip.
 
 ```
-LCD:  [饱食 ▓▓▓░░] [心情 ▓▓▓▓░]        ← the two meters, always on top (饱食 IS the feed button)
       ┌ 宠物页 ───────────────┐
       │   鲸鱼娘 站在地面上      │        ← the whole character at LCD_ZOOM = 32 CSS px of art
       ├ 信息页（B）───────────┤
@@ -292,17 +290,16 @@ LCD:  [饱食 ▓▓▓░░] [心情 ▓▓▓▓░]        ← the two meter
 [ A 抚摸 ]   [ B 状态 ]   [ C 游戏 ]
 ```
 
-**A 抚摸** is the old whole-panel petting: the `petted` reaction, hearts on the LCD, the mood
-meter up, and `onPet()` back to the dock so the animation and the caption stay in step (the
+**A 抚摸** is the old whole-panel petting: the `petted` reaction, hearts on the LCD, and
+`onPet()` back to the dock so the animation and the caption stay in step (the
 dock no longer displays the line, but it still owns it).  (The panel is still one big pet button; the keys `stopPropagation`, or B would pet
 her on its way to the info page.)
 
 **B 状态** flips the screen to the info page: the **truth** (`props.status`) plus the action
 she is playing right now (`props.actionId`, handed down by the dock — it already knew it for
-the tone — resolved to its catalog `name`).  Two different things share that screen and the
-page keeps them apart: the meters are about HER, the status is about the AGENT.  The pet is
-hidden with `visibility` — NOT unmounted, which would rebind the surface and restart the
-animation — and the ground line goes with it.
+the tone — resolved to its catalog `name`).  The status is about the AGENT, never about her.
+The pet is hidden with `visibility` — NOT unmounted, which would rebind the surface and
+restart the animation — and the ground line goes with it.
 
 **C 游戏** is a **real game** on the LCD — an endless runner, not a decoration, **whose player
 is her**: `game/hero.ts` takes the run action's WHOLE frame list (up to 8 — one action's frames
@@ -329,12 +326,13 @@ The driver lives only while the page is open: leaving it tears the ticker down, 
 back starts a fresh run.  While it runs it asks for one wake per frame; the moment it is not
 `run` it asks for `Infinity` and sleeps until the next press.
 
-**Feeding moved onto the tummy meter** when C became 游戏.  The 饱食 bar is a real button
-(`role="button"`, keyboard reachable): it plays an eating action out of her own library
-(`chi-*` via `pickEatAction`; `null` → only the meter moves), drops a pixel candy and raises
-the tummy.  The old "press C to feed her" copy became a lie, so it changed in both locales.
-Feeding is one of the two moments the LCD stops mirroring the dock — 2.2 s (`FEED_MS`, paired
-with the candy's keyframe) — and the other is **walking**, below.
+**There are no care meters and no feeding.**  饱食 / 心情 — the meter row, the 饱食 bar as a
+feed button, the pixel candy, the `noteFed`/`notePetted` writes, `view/dock/care.ts` and the
+`tama.meter.*` / `tama.feed` / `tama.hungry` / `tama.lonely` label keys — were taken off the
+device.  The toy keeps **one** interaction: petting, and it changes nothing but the animation.
+There is no level to raise and no decay to race, and an old document's `care` key is simply
+not read (see §Storage).  The one moment the LCD stops mirroring the dock is **walking**,
+below.
 
 **Walking (真正意义上的动).**  The body used to move only inside its canvas while the ground
 line stayed scenery.  Now she crosses it:
@@ -357,29 +355,20 @@ line stayed scenery.  Now she crosses it:
   supplied here.  **No walk action ⇒ no walking** (a skin without one glides otherwise, and
   gliding reads as a bug), and she keeps mirroring the dock instead.
 - `view/dock/popup.ts` owns the two questions the driver cannot answer: *when* (`roamActive` =
-  the pet page, not feeding, no reaction playing, a walk action exists, and the dock is not
+  the pet page, no reaction playing, a walk action exists, and the dock is not
   saying `sleep`) and *what to play* — while `walking`, the LCD plays the walk action from her
-  own library and stops following the dock, the same trade feeding makes, handed back the tick
-  her legs stop.
-
-**The two meters are the pet's own condition** (`view/dock/care.ts`).  Each is **a level plus
-the instant it was recorded** (`care.full/fullAt/joy/joyAt`), so the value is a linear decay to
-0 over its window (6 h / 4 h) and **no timer has to run for it to be right**.  A future
-timestamp is dropped by the sanitizer (it would decay negative); feeding is `+34`, petting
-`+22`; the never-touched default is `CARE.start` with no anchor, so she is not reported hungry
-before you have ever fed her.  `test/care.test.ts` covers the decay and the sanitizer.
+  own library and stops following the dock, handed back the tick her legs stop.
 
 **Geometry.**  The SCREEN *is* the fixed-width line box plus a 5 px bevel, and the keys stretch
 to it — so `POPUP_LINE_W` is the single number that decides how wide the anchored panel is.
-Every overlay (info page, candy, hearts) sits in a **fixed-height stage**, because the panel is
-anchored and a page flip must not resize it.  Measured **146 × 128** CSS px — the caption row is
-the meters' 11 px line-height, and the panel is a fixed column, so 5 px off one row is 5 px off
-the panel.
+Every overlay (info page, game, hearts) sits in a **fixed-height stage**, because the panel is
+anchored and a page flip must not resize it.  The caption row is 11 px and the panel is a fixed
+column, so 5 px off one row is 5 px off the panel — re-measure by hand after touching it.
 
 **The LCD's colours are hard-coded on purpose** — it is a screen, not host chrome, and that
 green is the recognisable thing in a dark theme.  Its scanlines (and the ground line) are the
-only decoration; the meters never take a state tint, or "she is hungry" would blur into "you are
-blocked".
+only decoration, and the info page's text never takes a state tint, or "she is worried" would
+blur into "you are blocked".
 
 ---
 
@@ -410,8 +399,8 @@ is NOT a JS number**: the keyframe ends at
 `translateX(min(0px, calc(var(--status-pet-line-w) - 100%)))`, computed by the browser, because
 a JS-computed shift cannot be re-aimed mid-animation.  The run's `key` is
 `text + geometry + duration`; **one pass only**, no re-measure.  Reduced motion falls back to
-an ellipsis in the same box.  Caption size **9 px / 11 px** is paired with the meter labels —
-change one and look at the other.
+an ellipsis in the same box.  Caption size **9 px / 11 px** matches the info page's second
+line, and the panel's height is measured around it — change one and look at the other.
 
 **How wide that box is is NOT a user setting.**  窄/中/宽 (`dockLineWidth`) and 关闭/左侧/右侧
 (`dockText`) existed only to place text in the STATUS BAR, so they were deleted with it (two
@@ -484,7 +473,7 @@ Cancel button and handles Escape.
 
 **What a user owns is now exactly two things**: which skin is active, and which of that
 skin's own actions each state plays.  The dock's line and its box went with the status-bar
-text; the toy's care meters are hers, not a setting.
+text; the toy's own condition is not a setting at all (there are no meters left to tune).
 
 **Editing copy.**  The generator and the documents are GONE.  `src/labels/lines/zh.ts` +
 `src/labels/lines/en.ts` (the entries), `src/behavior/line-pools.ts` (the pool structure)
@@ -562,7 +551,7 @@ would start cutting her — this is the one deliberate loss ("有损但看得清
 - **The 1:1 pixel board is ONE canvas** + a CSS graticule (`.status-pet-grid::after`, pitch
   `100% / n`), not 16,384 `<div>`s — see the Workshop section.
 - **Take channel** (`player/sync.ts`): the dock publishes; the popup mirrors.  A stale leader (> 250 ms) is treated as absent, and a follower caps its own next wake at 200 ms so it notices within a frame.  The take is a module-level reused object — the follower consumes it synchronously, so nothing is allocated per tick.
-- **A preview canvas costs 1×1 until it paints.**  `canvasAttrs(..., deferBacking)` gives the Workshop's thumbnails a 1×1 backing store at mount (the CSS box is already final, so layout, visibility and `pixelated` are unchanged); `surface.prepare()` allocates the real 160×160 on the first tick that draws.  A settings page mounts 200+ canvases — at 100 KB each, ~20 MB reserved for rows nobody looked at.  The flag is fixed at MOUNT: `lead`/`follow` flip while feeding and walking, and a React `width` that followed it would re-allocate (clearing) the popup's canvas on every page flip.
+- **A preview canvas costs 1×1 until it paints.**  `canvasAttrs(..., deferBacking)` gives the Workshop's thumbnails a 1×1 backing store at mount (the CSS box is already final, so layout, visibility and `pixelated` are unchanged); `surface.prepare()` allocates the real 160×160 on the first tick that draws.  A settings page mounts 200+ canvases — at 100 KB each, ~20 MB reserved for rows nobody looked at.  The flag is fixed at MOUNT: `lead`/`follow` flip while walking, and a React `width` that followed it would re-allocate (clearing) the popup's canvas on every page flip.
 
 ---
 
@@ -572,7 +561,6 @@ would start cutting her — this is the one deliberate loss ("有损但看得清
 { "v": 1,
   "skin": "whale-chan",
   "assignments": { "whale-chan": { "tool": ["xie-daima"] } },
-  "care": { "full": 89, "fullAt": 0, "joy": 77, "joyAt": 0 },
   "game": { "best": 42 } }
 ```
 
@@ -582,9 +570,9 @@ and nothing looks them up.  They are not actively stripped either — a write me
 into the document rather than rebuilding it — so an old install's JSON may still carry them,
 unread and harmless.  The schema version does not move.
 
-`care` is the popup pet's own tummy/mood (level + the instant it was recorded);
-`view/dock/care.ts` owns its meaning and its sanitizer, and it can never move the status —
-the truth about the agent is the status line, the meters are about her.  `game.best` is the
+`care` (the popup pet's tummy/mood, `{ full, fullAt, joy, joyAt }`) is in the same boat: the
+meters and feeding were removed, so it is no longer part of `Stored`, nothing reads it, and a
+write leaves whatever an old install stored sitting there untouched.  `game.best` is the
 runner's high score (`view/dock/record.ts`, sanitized by `sanitizeBest` in
 `game/engine.ts`: an integer 0..99999 or nothing) — written **only when a run beats it**, so
 playing does not write the store on every death.
@@ -599,11 +587,10 @@ The artwork is never stored — only ids.  Writes go through synchronously; the 
 |---|---|
 | Click the dock pill | opens/closes the popup — no `petted` |
 | Click anywhere in the popup | `petted` — in the popup AND in the dock, so the line and the caption stay identical |
-| Key **A** 抚摸 | the same `petted`, plus the mood meter (`notePetted`) |
+| Key **A** 抚摸 | the same `petted` — the animation and the caption, nothing else |
 | Key **B** 状态 | flips the LCD between the pet page and the info page — pets nothing |
 | Key **C** 游戏 | flips the LCD to the game page; the driver mounts there and is torn down when you leave |
 | Space / ↑ / W / tap the screen (game page only) | start a run · jump · restart after a crash — one button, three meanings |
-| Click the 饱食 meter | an eating action from her own library + the tummy meter (`noteFed`); pets nothing (it is a button, so it `stopPropagation`s) |
 | mouseenter / focus while asleep | `woken` |
 
 The dock is a read-out; the popup is the toy.  Only a host without `createPortal` sets `POPUP_OK` = false, and then the pill keeps `petted` and the machine is gone with it — a missing `primitives` export must never do that again (see §Dependencies).
@@ -639,17 +626,14 @@ to 21–28.5 s.  Measured on the real tables, 60 virtual minutes with one long t
 (no state change): **6.9 → 2.9 lines/min**.  The lean-back is the ONLY thing that thins the
 talk out — every beat that lands still says a line; there is no silent beat.
 
-The popup pet's own care knobs are deliberately NOT here: they are `CARE` in
-`view/dock/care.ts` (decay windows, what a feed or a pet is worth, the low-water mark),
-because they are the toy's clock, not the agent's rhythm — tuning one must never change how
-she talks about your work.  The same goes for `ROAM` in `behavior/roam.ts` (`speed` 15 px/s,
+The toy's own knobs are deliberately NOT here: `ROAM` in `behavior/roam.ts` (`speed` 15 px/s,
 `edgePx`, `minTravelPx`, `minSpanPx`, the wake/rest windows, `walkSlack`, `maxStepMs`): how
 much she wanders is the toy's own business.  The numbers are small on purpose — she walks
 across ~70 px of LCD, so 15 px/s is one body-width every ~2 s, a stroll rather than a dash,
 and `restMs` (3.5–9.5 s) is deliberately longer than a walk (~2–4 s): she is a pet standing
 on a screen, not a screensaver.
 
-`GAME` in `game/engine.ts` is the third such block (`gravity`, `jumpV`, `speed0`/`speedMax`/
+`GAME` in `game/engine.ts` is the other such block (`gravity`, `jumpV`, `speed0`/`speedMax`/
 `speedGain`, `gapBase`/`gapPerSpeed`/`gapExtra`, `scorePerPx`, the collision insets, the
 `restartGuardMs` cooldown).  It is the game's own difficulty curve, so it does not belong in
 `behavior/tuning.ts` either — and it is **not free to retune**: `test/game.test.ts` derives
@@ -709,7 +693,7 @@ never writes into `src/`, and any optimisation landing in `src/` shows up in the
 
 ## Testing
 
-`pnpm test` runs the whole gate — nineteen files, 232 tests, all green in ~0.8 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
+`pnpm test` runs the whole gate — nineteen files, 224 tests, all green in ~1 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
 
 ```bash
 pnpm typecheck   # tsc --noEmit (src AND test)
@@ -741,9 +725,6 @@ What it covers, in the order the old suite used to cost the most:
 - **the player and the line box** (`player.test.ts`, `scroll.test.ts`): the pure tick
   reducer, the rotation policy, and `planScroll`'s endpoint pinned to exactly what the CSS
   expression computes;
-- **the popup pet's care** (`care.test.ts`): the linear decay (never negative, never NaN, a
-  future anchor rejected), the sanitizer over every shape of garbage, `bump`'s clamps, and
-  the eating ids pinned against the frozen catalog;
 - **the walk** (`roam.test.ts`): she never leaves the walkable range — under NaN, Infinity,
   out-of-range and 60 real pseudo-random seeds — the state machine really starts, turns to
   face, arrives and rests (both directions), `dt` is frame-rate independent and clamped, a
@@ -801,15 +782,12 @@ pnpm build       # then refresh the DSH web GUI
 ### Manual checklist
 
 1. Whale-chan at the far left, bobbing and blinking.  Hover → instant tooltip; focus → ring.
-2. Click → **the machine** above the pet, ~146 × 128 CSS px: a green LCD with the two care
-   meters, the 32 CSS px body standing on its ground line, the SAME frame the dock is
-   playing, the caption (the line's only home), and three keys.  A (or clicking the panel) →
-   hearts + a `petted` caption, animated in the popup and in the dock at once; B → the info
-   page (the real status + 在演：<动作名>), the
-   pet hidden and the key lit; C → the game page; clicking the 饱食 bar → an eating action, a
-   candy dropping and the meter jumping — reload and the meter is still where it was (the
-   record is persisted), while 心情 slides down over hours, never within one sitting.
-   Escape / outside click closes.
+2. Click → **the machine** above the pet: a green LCD with the 32 CSS px body standing on its
+   ground line, the SAME frame the dock is playing, the caption (the line's only home), and
+   three keys.  **No meters** — the 饱食 / 心情 row is gone.  A (or clicking the panel) →
+   hearts + a `petted` caption, animated in the popup and in the dock at once, and nothing
+   else changes; B → the info page (the real status + 在演：<动作名>), the pet hidden and the
+   key lit; C → the game page.  Escape / outside click closes.
 3. **C → 游戏**: the LCD turns into a runner **starring her** — she faces RIGHT (the artwork
    faces left; the driver mirrors it), feet on the ground line, legs alternating.  Press Space
    and she jumps **over** a cactus rather than into it; a crash plays the crash pose and the
@@ -855,7 +833,7 @@ pnpm build       # then refresh the DSH web GUI
 15. **She walks** (popup open, ~15 s): she stands, then travels across the ground line — not
     sliding from the middle — and turns to face the way she goes.  The panel must NOT move (it
     is anchored to the pill, not to her).  Pet her mid-walk: she stops **where she is**, plays
-    `petted` there, then carries on from that spot.  Same for 喂食 and B 状态.  Asleep
+    `petted` there, then carries on from that spot.  Same for B 状态.  Asleep
     (`sleepAfterMs`), she stops patrolling where she stands.  Under `prefers-reduced-motion`
     she never walks — centred, playing the dock's frame.  Reopen the popup: back to the middle
     (per-open, deliberately not stored).

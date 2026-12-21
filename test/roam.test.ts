@@ -8,7 +8,7 @@
 //   · 时间**帧率无关**：按上一次推进的时刻算 dt，且一帧最多走 ROAM.maxStepMs 那么
 //     远（从后台标签页回来、时钟跳一下，都不该让她瞬移）；
 //   · 走路动作**是真实存在的 id**：名单写在 roam.ts 里、id 在 15 MB 冻结 catalog 里，
-//     和 EAT_ACTIONS 一样对着 catalog 钉一次。
+//     对着 catalog 钉一次。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

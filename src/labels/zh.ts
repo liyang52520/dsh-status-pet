@@ -21,19 +21,12 @@ export const zh = {
   'settings.skins': '皮肤',
   'settings.skin.whale-chan': '鲸鱼娘',
 
-  // ── 弹窗里那台小机器：三颗键、两只仪表、一页信息（view/dock/popup.ts）──
+  // ── 弹窗里那台小机器：三颗键、一页信息（view/dock/popup.ts）──
   // `tama.key.status` 和 `settings.view.states` 是两件事：前者翻弹窗屏上的一页，
   // 后者是工作台的那根轴。 各留各的键，改一个不会顺手改掉另一个。
   'tama.key.pet': '抚摸',
   'tama.key.status': '状态',
   'tama.key.game': '游戏',
-  'tama.meter.full': '饱食',
-  'tama.meter.joy': '心情',
-  /** 喂饭的入口（C 让给游戏之后，饱食那条仪表就是按钮）。 */
-  'tama.feed': '喂她',
-  /** 仪表的 hover 说明 —— 低于阈值时才有意义。 */
-  'tama.hungry': '她饿了 —— 点一下这条喂她',
-  'tama.lonely': '她有点闷 —— 按 A 摸摸她',
   /** 游戏页：开局提示、撞死提示、画布的无障碍名字。 */
   'tama.game.start': '空格 / 点屏幕 起跳',
   'tama.game.over': '撞上了 · {score} 分',
