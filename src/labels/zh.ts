@@ -29,9 +29,10 @@ export const zh = {
   'tama.key.game': '游戏',
   /** 游戏页：开局提示、撞死提示、画布的无障碍名字。 */
   'tama.game.start': '空格 / 点屏幕 起跳',
+  'tama.game.tip': '空中回旋 · 吃星连击',
   'tama.game.over': '撞上了 · {score} 分',
   'tama.game.best': '最高 {best} · 再按一下',
-  'tama.game.label': '小恐龙跳障碍：空格或点屏幕起跳',
+  'tama.game.label': '鲸鱼娘跳仙人掌：空格或点屏幕起跳，空中可回旋，吃星星连击',
   /** 信息页第二行：此刻在演的动作（catalog 里的动作名）。 */
   'tama.playing': '在演：{name}',
   'tama.playingNone': '此刻没有动作',

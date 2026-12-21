@@ -1,848 +1,295 @@
-# Status Pet — AGENTS.md
+# AGENTS.md — Status Pet（鲸鱼娘）
 
-Whale-chan (鲸鱼娘) — a tiny pixel-art whale maid — lives in the DSH conversation
-composer dock (the status bar above the chat input).  **It shows what the agent is
-doing** — sleeping when nothing happens, working while a tool runs, bowing up when
-something needs your approval, sheepish when a turn fails.  The dock itself is
-**animation only** — the WHOLE character, one drawing per frame, no crop and no text beside it — while
-**she still talks**: a line is still written for the state she is in and rendered with the
-REAL context of what you are doing (`{file}`, `{cmd}`, `{pat}`, `{secs}`, …), and it is read
-on the click popup's screen (that caption is the only place a line is ever displayed, and
-nothing can switch it off).  V2 gave her **22 states** and **sequences + bridges**; **V3 gave her a discourse
-engine** — a recency window so she stops repeating herself, bursts and murmurs so the
-rhythm is not a metronome, **event reactions** to what YOU just did, **topic continuity**
-(same file / new file / the Nth one), and a mood that shifts with a losing or winning
-streak.  ~3,200 lines per locale.  Click it and a **Tamagotchi pops up**: an anchored
-panel whose screen holds the pet's whole body and the same line the dock
-is saying, plus three keys — **A 抚摸 / B 状态 / C 游戏** — that actually do something, and C
-is a real game: a runner on the LCD **whose player is her**, with a high score that survives a reload.
-And she is not a looping animation standing in the middle of the screen: the body **walks**.
-`behavior/roam.ts` decides where she is on the LCD's ground, `platform/roam.ts` writes that
-position as a transform on its own layer, and while her legs move the LCD plays one of her own
-walk actions (the dock still owns the line).  She crosses the
-screen, turns to face the way she goes, and stops **where she stands** whenever you pet her,
-flip to the info page or the dock says she is asleep.
-The Settings tab swaps **skins**, shows her
-whole **action library** one animation at a time, and lets you change **which of a
-skin's own actions each state plays**.
+DSH 客户端插件：作曲家 dock 最左边一只像素鲸鱼娘，**只演动画**（全身一张画，无文字）。
+她的「台词」写在点击弹窗的液晶字幕上，随状态、真实上下文（`{file}` `{cmd}` `{secs}`…）、
+事件、话题和心情变化。弹窗是个拓麻歌子：A 抚摸 / B 状态 / C 游戏（C 是主角为她本人的跑酷，
+最高分持久化）。她还会在液晶地面上**走**（`behavior/roam.ts` 决策 + `platform/roam.ts` 位移）。
+设置页换皮肤、改「每个状态播这套皮肤的哪些动作」。
 
-### The three layers
+| 层 | 位置 | 画什么 |
+|---|---|---|
+| Resident | dock 最左 | 128 px 全身像按 `RESIDENT_ZOOM = 1/8` → **20 CSS px 盒子**；盒子只透画布中间 `RESIDENT_CROP = 3/5`（画布实际 33.33 px），用 `smooth` 而非 `pixelated` |
+| Peek | 点击弹窗 | 同一张画按 `LCD_ZOOM = 1/4` → 32 CSS px；游戏页自绘等大 canvas（`GAME.h` 高） |
+| Workshop | 设置 → 宠物 | 皮肤卡；状态/动作两视图，缩略图 `LIVE_ZOOM = 1/2` → 80 CSS px |
 
-| Layer | Where | What lives here | Rendering |
-|---|---|---|---|
-| Resident | dock, far left | the pet itself — animation only, no line | the whole character — ONE 128 px drawing on a 160×160 backing, at `RESIDENT_ZOOM = 1/8` → **20 CSS px of box**, exactly the box the old 32 px avatar crop filled, so the status bar never changes size.  Inside that box it shows only the middle `RESIDENT_CROP = 3/5` of the canvas (a 33.33 px canvas clipped by a 20 px window, `overflow:hidden`) — **19.4 rather than 11.6 CSS px of character**.  `smooth`, not `pixelated`: 1:4.8 is a resample (surface.ts's `canvasAttrs`) |
-| Peek | the click popup — her little machine | the LCD: the whole character on a ground line, **the speech line** (the only place it is displayed), the info page, **the game page**, and three keys | the same ONE 128 px drawing on a 160×160 backing, at `LCD_ZOOM` → **32 CSS px of art**; the game page draws its own canvas, the stage's own size (`GAME.h` tall, measured wide) — the player is HER, cropped from this same library (`game/hero.ts`) |
-| Workshop | Settings → Status Pet | skin cards, ONE axis **状态** / **动作** (the two display settings are gone — see below) | 动作 board at 1:1; every library row a PLAYING thumbnail at `LIVE_ZOOM` |
+## 命令
 
----
+```bash
+pnpm typecheck   # tsc --noEmit（src 与 test）
+pnpm test        # node --experimental-strip-types --test test/*.test.ts（20 文件 / 244 例 / ~1s）
+pnpm check       # 上面两个
+pnpm build       # tsdown → client.js（~490 kB，gzip ~133 kB）+ client.artwork.js（14.6 MB，不压缩）
+pnpm perf        # perf/ 工装（node + 注入时钟，跑真实 src/），不是门禁
+```
 
-## Project Overview
+改 `src/` → build → 刷新 DSH Web GUI。改 `package.json` / `cordis.patch.yml` → 重装 bundle。
+测试是纯 node，**没有浏览器、没有测试框架、没有额外依赖**；能在 node 里验的必须进 `test/`。
 
-| Field | Value |
-|---|---|
-| Package | `@local/dsh-status-pet` — client-plugin bundle, flat root |
-| Mount points | `conversation.composer.dock` (id `status-pet`, order **−1000**, far left); `settings.section` (order 30, after agent-presets) |
-| Rendering | Canvas 2D, **integer ratios only** |
-| Sprite model | One action = one animation with ONE drawing per frame — `art` (required) IS the whole 128 px character, 1–8 frames. Frame `ms` / `dx` / `dy` are SINGLE SOURCE (offsets are plain sprite px). A state holds a list of action ids (≤64); empty/absent = follow idle. The dock leads, the popup mirrors, and **both LIVE layers draw the same drawing** (`activeSkin()` / `bestSkin()` are the same resolution). |
-| Text model | TWO kinds of text, deliberately separate — the **status** (22 keys + `toolNamed`, tooltip + `aria-label`, derived from facts, never moved by artwork) and the **line** (~3,200 per locale across five layers: state pools with **sequences**, **bridges** per transition, **continuers** (murmurs), **events** (edge reactions) and **topics** (target continuity), rendered with live context variables). The dock OWNS the line and hands the same string to the popup — which is the only place it is displayed. |
-| Discourse model | `stepDiscourse` is a pure fold: recency window (shuffle-bag), bursts (`beat`), continuers that **do not break sequence memory**, event preemption on fact edges, topic edges that speak once per change, and tone choice biased by mood. Every beat speaks: there is no silent beat. Every rule is unit-tested against synthetic tables (`test/discourse.test.ts`) and the real tables are pinned too (`test/lines.test.ts`, `test/pools.test.ts`). |
-| State model | 22 states + 2 reactions, every one backed by a real signal: pending interaction kind (incl. `plan-review`), running tool calls (name→category, raw args, turn/step, start time, concurrency), assistant stream block kind (text/reasoning/tool-call). |
-| Dependencies | `react` (mandatory) + `react-dom`'s `createPortal` from the web shell — those two ARE the popup gate; `@deepseek-ai/dsh-client-ui-primitives` is OPTIONAL and only for `Tooltip` (guarded; native `title` fallback).  Positioning + outside-dismissal are the plugin's own (`view/dock/anchor.ts`) — **a `primitives` export moving must never disable the popup again** (DSH 0.2.2-alpha.2 removed `useAnchoredPosition` and that is exactly what broke the click; pinned by `test/deps.test.ts`) |
-| Build | **tsdown**, two IIFE builds: `src/index.ts` → `client.js` (**490 kB** minified, gzip ≈133 kB), `src/artwork.ts` → `client.artwork.js` (**14.5 MB**, fetched on demand, deliberately NOT minified: pure data, minifying buys nothing) |
-
----
-
-## File Structure
+## 目录
 
 ```
 src/
-  index.ts / artwork.ts / plugin.ts   entry (thin)
-  game/                                     the popup's runner (no DOM, no clock)
-    engine.ts          the WHOLE ruleset：重力/跳跃、障碍生成、**两条不变量**
-                       （间距 + 跳得过去）、AABB 碰撞、分数与加速、重开冷却。 随机源与
-                       时刻都是入参，所以 test/game.test.ts 能在 node 里跑完一局
-    hero.ts            the PLAYER: 从皮肤自己的动作库里挑帧（跑姿**整组** 2–8 帧、跳、
-                       摔）、量出内容包围盒、裁到那个盒子 —— 主角是鲸鱼娘本人，不是画
-                       进去的恐龙
-    art.ts             布景：三种仙人掌、云、3×5 的数字 —— `#`/`+` 的 ASCII 行，没有 canvas
-  behavior/                                 pure domain (no DOM, no React)
-    tuning.ts          rhythm knobs (artwork AND text)
-    facts.ts           PetFacts + deriveState (state machine)
-    vocabulary.ts      STATES / REACTIONS / STATE_NAMES / TONES
-    discourse.ts       the speech ENGINE (V3): recent window, beats, continuers,
-                       events, topics, mood — pure, tables and random injectable
-    line-pools.ts      the pool STRUCTURE: state lines + bridges + continuers +
-                       events + topics (GENERATED)
-    tool-catalog.ts    wire tool name → work category (shell/read/search/write/web/agent/plan/deliver)
-    context.ts         argsRaw → line variables; varsForFacts; renderLine (the `{var}`
-                       renderer, including the missing-variable fallbacks)
-    roam.ts            「真的在走」的纯策略：休息/走路状态机（位置、朝向、出发与停留
-                       的随机时长，随机源注入）+ WALK_ACTIONS / pickWalkAction ——
-                       px 坐标与时刻入、姿势出，没有 DOM、没有时钟
-  labels/                              i18n (shared across layers)
-    en.ts  zh.ts       the two shipped locales + the settings copy
-    index.ts           NS + LABELS (state copy + ~3200 lines) + translatorOrFallback
-    lines/zh.ts        every line entry, zh — 3,192 (GENERATED header, but it IS the source)
-    lines/en.ts        every line entry, en — 3,192
-  skin/                                artwork model + wardrobe
-    geometry.ts        FACE (the whole character, 128) + headroom + the zooms
-                       (LIVE_ZOOM 1/2 for the Workshop's previews, LCD_ZOOM 1/4
-                       for the popup, RESIDENT_ZOOM 1/8 for the status bar) and
-                       RESIDENT_CROP 3/5 — the window the status bar looks through
-    pixels.ts          two-char pixel codec (NIBBLE, parse, serialize, blanks)
-    model.ts           Drawing / Frame / Action / Artwork + limits
-    library.ts         action library reads + assignment mutations
-    overrides.ts       user diff + sanitizer (applyDiff)
-    storage.ts         schema 1 + read/write (memoized by raw text); `game`
-    tones.ts           action → tone side table (GENERATED), 106 entries
-    registry.ts        built-in registry (the chunk installs here)
-    documents.ts       documentOf / libraryOf (reads, memoized per store revision)
-    resolve.ts         Artwork → ResolvedSkin (pure, identity-memoized)
-    session.ts         LIVE wardrobe: activeSkin (the same resolved skin both live
-                       layers draw) / bestSkin (the popup's alias for it), skinFor,
-                       chooseSkin, saveAssignments, installCatalog, onSkinChange
-    walk.ts            walkActionFor(name) — 这套皮肤演走路用哪个动作（读 document，
-                       挑不到退 null，弹窗于是不走）
-    validate.ts        invariant check — no runtime caller; `test/artwork.test.ts`
-                       runs it over every built-in
-    catalog.ts         built-in artwork (14 MB, frozen, hand-edited)
-  player/                              pure playback policy
-    rotation.ts        which animation, how long it is held
-    timeline.ts        tick reducer: elapsed → frame + **nextChangeMs** (when it
-                       next needs to be called); reuses a caller-owned result
-                       object, so a tick allocates nothing (pure, unit-testable)
-    scheduler.ts       **限期驱动的时钟本身**（纯）：ticker 报出「下次什么时候需要
-                       我」，只叫醒到期的那些；很近走 rAF，还早走 setTimer；
-                       maxSleepMs 是防漏唤醒的安全网。计时器全部注入，所以能在
-                       node 里用假时钟测（test/clock.test.ts）
-    sync.ts            lead/follow channel (the take is a reused object)
-  platform/                            host adapter layer
-    deps.ts            bare-specifier injection (react / react-dom / primitives);
-                       `POPUP_OK` = "can portal", never "does primitives have hook X"
-    clock.ts           `player/scheduler.ts` 的薄适配：performance / rAF /
-                       setTimeout / visibilitychange（隐藏即 suspend，可见即
-                       resume 并立刻补一帧）
-    visibility.ts      ONE IntersectionObserver: off-screen canvases are not
-                       even called (they detach from the clock)
-    raster.ts          sprite → canvas (a reused ImageData / fallback)
-    bitmap.ts          pre-rendered sprite bitmaps, in a **byte-budgeted LRU**
-                       (BITMAP_BUDGET_BYTES = 8 MiB; rebuild ≈ 20 µs, so eviction
-                       is free) + bitmapStats() / resetBitmapCache()
-    surface.ts         per-canvas driver (sizing, dirty-check, **dirty-rectangle**
-                       clear, drawImage); owns the `smooth` exception and the
-                       deferred backing store (see Rendering)
-    roam.ts            走路的驱动：共享时钟上把 roam 的 x 写成一个整数 px 的
-                       transform（同一像素不重写、量一次宽度、hold/reduced 暂停并
-                       冻结在原地）。 它的到期时间就是走路的**节奏**本身：腿在动时
-                       贴帧（16ms），站着时精确睡到这段休息结束 —— 她站着不动的时间
-                       是**零**唤醒，`hold` 翻转由 `RoamHandle.wake()` 立刻通知
-    game.ts            那局游戏的驱动：共享时钟上的 ticker + 一块和舞台等大的画布
-                       （backing store ×4，透明底，整数像素）。 主角从 `game/hero.ts`
-                       来，**水平镜像**成朝右跑；一颗键 press() 管开局/跳/重开；只有
-                       run 阶段贴帧，其余时候 `Infinity` 睡到下一次按键；断层不补跑
-    theme.ts           stylesheet (inlined <style>)
-  view/                                React components
-    pet-canvas.ts      <PetCanvas> — the ONE playing element
-    line.ts            useLine — the pure text policy on a self-driving timer
-    line-scroll.ts     the popup caption's box: FIXED width + in-box scroll
-                       (planScroll + hook)
-    reduce-motion.ts   useReducedMotion
-    reaction.ts        useReaction
-    seat.ts            usePetStatus
-    dock/              pill.ts (the dock button — the pet, the 20 px window it is
-                       seen through, the status, and the line's ENGINE, which now
-                       feeds the popup only), popup.ts (the little
-                       machine: LCD, the line as a caption, three keys, info page, AND
-                       the walk — it owns the three refs the roam driver needs),
-                       record.ts (the game's high score: read + write,
-                       sanitized by game/engine.ts), anchor.ts (the popup's OWN placement +
-                       outside-dismissal, pure `placeAnchoredPanel`/`isOutsideTarget`
-                       plus the two hooks)
-    settings/          page.ts, skin-cards.ts,
-                       action-panel.ts, action-picker.ts,
-                       action-thumb.ts, assignment-list.ts, board.ts, filmstrip.ts,
-                       frame-canvas.ts, field.ts, confirm.ts
-test/                       the gate (node --test, no browser, no deps) — one line
-                            each, the detail lives in §Testing below
-  labels / lines / pools / discourse      the copy contract and the speech engine
-  facts / artwork / skin                  the state table, the catalog, the wardrobe
-  player / scroll / clock                 playback, the caption box, the deadline clock
-  roam / game / game-driver               the toy: the walk and the runner
-  surface / bitmap / selection            the drivers, in pixels and in bytes
-  anchor / deps                           the popup's placement and the host contract
+  index.ts artwork.ts plugin.ts   入口：模块注册 / 素材 chunk / 插槽与对外面
+  behavior/  纯域：facts(状态机) vocabulary discourse(话语引擎) line-pools
+             context(台词变量) tool-catalog roam(走路策略) tuning
+  labels/    en.ts zh.ts + lines/{en,zh}.ts（各 3192 条）+ index.ts(NS/LABELS)
+  skin/      geometry pixels model library overrides storage tones registry
+             documents resolve session walk validate catalog(14 MB 冻结素材)
+  player/    phrase(乐句) rotation timeline(纯 reducer) scheduler(限期时钟) sync(take 频道)
+  platform/  deps clock visibility raster bitmap surface roam game theme
+  view/      pet-canvas line line-scroll reduce-motion reaction seat
+             dock/{pill,popup,record,anchor,sky,sky-clock} settings/*
+  game/      engine(全部规则) hero(主角取帧) art(布景 ASCII) sky(天空布局与相位)
+test/        20 个 *.test.ts，见 §测试地图
+perf/        性能工装（不进构建、不写 src/）
 ```
 
-`perf/` is the **measurement harness** (node only, never built, never writes into `src/`):
-`pnpm perf` runs it against the real `player/` modules with an injected clock and canvas.
-`bench/` and `docs/` were deleted deliberately, so the `GENERATED` headers on `line-pools.ts`,
-`labels/lines/{zh,en}.ts` and `skin/tones.ts` are vestigial — those files ARE the source, and
-the zh/en key sets must stay identical (`pnpm test` enforces it).
+依赖方向单向：`behavior ← skin ← player ← platform ← view ← 入口`。
+**behavior / labels / skin / player 必须能在 Node 里 import**（无 DOM）；只有 `platform/`
+碰 `window`/`canvas`/`rAF`，且 `platform/deps.ts` 是宿主依赖的唯一注入口。
 
----
+## 运行方式
 
-## Architecture
+- 入口 `window.__ModuleLoader__.load({ id, factory })`，`factory` 里注入 deps、把
+  `./client.artwork.js` 排到**首帧之后**（`requestIdleCallback` + rAF/`setTimeout` 兜底），
+  返回 `{ inject: ['slots','locale'], skinTools, apply }`。
+- chunk 未到时 registry 为空、画布空白；加载失败重试一次后 `console.warn`，**不许静默**
+  （`.catch(() => {})` 是禁止的写法）。落地后 `installCatalog` 换 registry、重解析、广播，
+  所有画布下一帧拿到像素。
+- 插槽：`conversation.composer.dock`（id `status-pet`，order **−1000**，固定最左）；
+  `settings.section`（order 30）。
 
-### Layers (dependency direction ↓)
+## 硬约束（改之前先读）
 
-```
-behavior  ←  skin  ←  player  ←  platform  ←  view  ←  entry
-```
+这些都有测试钉住，不是风格偏好：
 
-- **behavior / labels / skin / player** — pure, no DOM, importable in Node.
-- **platform** — the only layer that touches `window`, `document`, `requestAnimationFrame`, `canvas`.  `deps.ts` is the sole injection point.
-- **view** — React components.  Stateless fragments are plain functions (e.g. `field.ts`), not components, so the rendered element tree stays flat.
-- **entry** — `index.ts` registers with the module loader; `plugin.ts` assembles `skinTools` + slot registrations.  `skinTools` is deliberately small and honest — names, geometry, storage, the live wardrobe and the two UI components, with no aliases (`GRIDS`, `cellFor`), no no-op stubs and no `PixelEditor: undefined` carried "for the tests" (the suite imports those modules directly).
+1. **单一来源的几何。** `FACE = {128, canvasH:160, baseY:16, padX:16, maxOffset:16}`；
+   canvas 尺寸只能从 `skin/geometry.ts` 取，组件不许重写。`maxOffset === padX` 由测试重算。
+2. **状态栏盒子恒为 `160 × 1/8 = 20` CSS px**，不随素材变。窗口是中间 3/5：角色本人
+   （含手持物，±48 以内）一刀不切；实测 106 个动作里 **51 个**被切道具边，最狠 **16 px**
+   （≈3.3 CSS px）。`test/artwork.test.ts` 钉住 `clipped ≤ 56`、`worst ≤ 16`、`widest > half`。
+3. **弹窗是正方形 147 × 147。** 高度从 `GAME.h` 长出来，宽度由字幕框撑开；`POPUP_METRICS`
+   （`platform/theme.ts`）是唯一出处，CSS 由它拼、`popupSize()` 复算，`test/game.test.ts`
+   断言 `w === h` 且 `stageH === GAME.h`。**改 `GAME.h` 必须重解 `lineW`**（现在是 120）。
+4. **面板不许因翻页/换行变尺寸**：舞台定高，信息页与游戏页都用 `visibility` 藏宠物而不是卸载
+   （卸载会重绑 surface、动画从头来）。
+5. **素材只有一张脸。** 每帧一个 `Drawing`（`art` 必填，就是整个 128 px 角色），
+   `dx`/`dy` 是普通 sprite px（冻结目录 428 帧全为 0）；`validateArtwork` 拒绝 `art` 里
+   出现 `rows`/`prop` 以外的键。帧数 ≤ 8、`ms ∈ [50, 5000]`、每个状态 ≤ 64 个动作。
+6. **弹窗只被 `createPortal` 卡住。** `POPUP_OK = !!createPortal && React.useState`，
+   **绝不**依赖 primitives 的某个导出（0.2.2-alpha.2 删 `useAnchoredPosition` 就是这样把点击
+   打死的）。定位与外点关闭是本插件自己的 `view/dock/anchor.ts`。`test/deps.test.ts` 钉住。
+7. **选择器必须引用稳定。** `useChat` 是 store 订阅：只选 store 自己的子对象或原始值，
+   不选 `legacy.partial`（每个 token 换身份），不订阅 `legacy.turnTimings`。派生值按输入
+   身份 memo，否则流式时 dock 每 token 重渲染。
+8. **改输入的人负责 `wake()`。** 限期时钟只认 deadline；状态 ref、皮肤事件、roam hold、
+   `ResizeObserver` 改了输入就必须调 surface/驱动的 `wake()`，否则它会睡到本来该醒的时刻。
+9. **文案契约。** zh/en 键集必须一致（3192 条台词 + UI 字典）；池 ↔ 字典双射；每条台词在
+   **所有变量为空**时仍读得通（`VARS_FALLBACK` 补通用名词）；变量必须被渲染器认识。
+   命令/URL 过 `redactSecrets`（`--token=`、`Bearer`、`api_key=`）；**截断不是隐私措施**。
+10. **不要把台词绑到动作 id 上。** 池按状态分，动作只通过 `skin/tones.ts` 的五个音区收窄
+    （106 个动作：calm 29 / bright 38 / busy 15 / formal 10 / worry 14）。
+11. **旋转的台词不许进 live region。** 唯一的 `role="status"` 是 dock 里常驻的视觉隐藏节点，
+    只说状态真话；弹窗 `aria-modal`、打开即聚焦、Esc 回焦到 pill。
+12. **游戏的两条不变量由 `GAME` 推导，不靠手感**：间距（落地后还来得及再跳）与
+    `passMargin`（每种仙人掌在 `speed0` 和 `speedMax` 下，"在障碍上方的时间 − 穿过去的时间"
+    ≥ 150 ms）。改 `gravity`/`jumpV`/`speed*`/`gap*`/障碍盒都会让 `test/game.test.ts` 变红，
+    这是设计。`GAME.playerW/H` 必须与 `heroFor()` 量出的盒子差 ≤ 1 px。
+   回旋也有自己的不变量：只在下落越过半程后能按一次，顶点不得高于原地跳，落地才恢复；
+   星星按 `STAR_ART` 量盒、摆在 `starTop()`，**站着够不到**；星星加分只进 `score`，
+   速度与障碍权重只用跑程分（`distance × scorePerPx`），连击不能偷偷加速。
+13. **布景尺寸从 ASCII 量出来**（`CACTUS_SIZE`/`STAR_SIZE`/`CLOUD_MAX_W`/`DIGIT_*`/`SUN_SIZE`/`MOON_SIZE`/`HILL_*_SIZE`），
+    不许另写一份；同一类障碍的所有剪影共用一个碰撞盒（变化只在剪影）。
+    `GAME.floor = GAME.h − 3`，`CLOUD_BAND` 下沿 = 她站着时的头顶 − 6。 天空那块
+    （`game/sky.ts`）的布局用的就是这条云带和这条地平线；太阳/月亮按本机时间走弧
+    （06:00–18:00 太阳、其余月亮），一天里每一分钟都得让开右上角的分数。
 
-### How it loads
+## 代码约定
 
-1. The bundle loader fetches `client.js`.  The factory receives `require`, seeds `platform/deps.ts`, arms `./client.artwork.js` to be requested **after the first paint** (`requestIdleCallback` with a timeout, a two-rAF fallback and a plain `setTimeout` underneath — the 14 MB chunk must not compete with the dock's first mount), and returns `{ inject: ['slots','locale'], skinTools, apply }`.
-2. Until the artwork chunk lands, the registry is empty and the pet draws a blank canvas.  The loader retries the chunk once and then warns on the console — a missing chunk degrades to a blank pet, never to a `.catch(() => {})` silence.
-3. When the chunk lands, `session.installCatalog` swaps the registry, re-resolves ACTIVE, and broadcasts — every canvas picks pixels up on the next rAF frame.
+- **相对导入必须带 `.ts`**（`allowImportingTsExtensions` + `verbatimModuleSyntax`），类型用
+  `import type`。测试靠 Node 的 type stripping 跑，所以**不许用 `enum` / `namespace`**。
+- `test/` 与 `src/` 一起过 `tsc --noEmit`；`perf/` 不在 `tsconfig` 的 `include` 里，也不进构建。
+- 纯层（behavior/labels/skin/player/game）不许 import `platform/`、`view/`，也不许碰
+  `window`/`document`/`Math.random`/`Date.now`——随机源与时刻一律作参数注入，这是它们能在
+  node 里被测的唯一原因。
+- 组件里的 hook 必须**无条件调用**：slot 少给一个 prop 时用形状一致的兜底对象（`seat.ts`
+  的 `NO_SESSION`/`NO_STATUS`/`NO_CHAT`），让契约变更退化成"一只装饰宠物"，不是空白插槽。
+- `skinTools`（`plugin.ts`）是对外的公开面，只放真的有人用的东西：名字、几何、存储、
+  活体衣柜、两个 UI 组件。不加别名、不加 no-op 桩——测试直接 import 模块。
+- 构建产物 `client.js` / `client.artwork.js` 写在包根，已被 `.gitignore`；`index.js` 是宿主
+  那一半（空 `apply`），不要往里塞客户端代码。
 
-### Status sources
-
-| Prop | Reads | Cost |
-|---|---|---|
-| `useSessionStatus` | the whole `pendingInteraction` instance (kind + `toolName`/`reason`/`questions`), `completionUnread` | lowest |
-| `useSession` | `running`, `pendingSubmissions`, `openState`, `lastAgentError`, `promptError` | low |
-| `useChat` | `legacy.runningCalls` (the store's own sub-object) and the last `legacy.partial.blocks` **kind as a primitive** — not `legacy.partial` itself, whose identity changes on every streamed token | forces Chat assembly |
-
-**Selectors must return reference-stable values.**  `useChat` is a store subscription: a
-freshly built array per call re-renders forever.  So `seat.ts` selects the store's own
-sub-objects (which the store keeps identity-stable) or primitives, and derives the rest in
-plain code.  It deliberately does NOT subscribe to `legacy.turnTimings` — that Map's
-identity churns with the timeline, which would re-render the dock during streaming.
-
-Fallbacks keep the hook count stable — a contract change degrades to a decorative pet, not a blank slot.
-
-### Slot
-
-```
-conversation.composer.dock  id=status-pet  order=−1000
-settings.section             id=status-pet  order=30
-```
-
-Fixed at the far left; position is deliberately not configurable.
-
----
-
-## Artwork Model
-
-```
-Drawing   = { rows: string[]; prop?: { x, y, rows } }
-Frame     = { ms?, dx?, dy?, art: Drawing }
-Action    = { id, name, origin?, frameMs, frames: Frame[] }
-Artwork   = { palette: string[], actions: Action[], states: StateTable }
-```
-
-- `art` is **required** and IS the whole character — one `Drawing` per frame, a 128 px face on
-  a 160 px backing store.  There is no second, smaller crop any more: the old 32 px `avatar`
-  half and its 4× fallback were deleted, from the code (`skin/face.ts`) and from all 428
-  frozen frames, because both live layers had always drawn the full body.
-- Offsets are plain sprite px on that one drawing — `dx`/`dy` (0 in the frozen catalog), no
-  avatar unit and no `× 4` scale.  `validateArtwork` rejects any key other than `rows`/`prop`
-  inside `art`, so a half-migrated catalog fails the gate instead of half-rendering.
-- Everything not a pixel is SINGLE SOURCE — frame count, `frameMs`, `ms`, `dx`/`dy` are shared.
-
-### The catalog
-
-The built-in artwork is **baked and frozen**.  It was generated once from source gif material (now deleted), then paired into the canonical shape by a one-shot codemod (also deleted); a later sweep dropped that codemod's 32 px `avatar` twin from every frame, leaving one drawing.  `src/skin/catalog.ts` is the source of truth, hand-edited; `test/artwork.test.ts` runs `skin/validate.ts` over every built-in, so a botched edit fails `pnpm test` instead of failing in the popup.  Every action carries `name` (human label) and `origin` (provenance string — the source gif it was baked from).
-
-### Palette
-
-Up to 255 colours + `transparent` at slot 0.  Two-character per pixel: `..` = transparent, any other pair = hex index.  The palette belongs to the artwork and is never mutated.
-
----
-
-## The Workshop
+## 皮肤与素材模型
 
 ```
-皮肤                    ← one card per built-in (live portrait at LIVE_ZOOM = 80 px)
-[状态 | 动作]            ← the only navigation
-
-状态   22 states + 2 reactions, and what each plays   (WRITES the assignment)
-动作   the whole library, one action at a time   (only LOOKS)
+Drawing = { rows: string[]; prop?: { x, y, rows } }
+Frame   = { ms?, dx?, dy?, art: Drawing }
+Action  = { id, name, origin?, frameMs, frames: Frame[] }
+Artwork = { palette: string[]; actions: Action[]; states: { [state]: string[] } }
 ```
 
-**皮肤.**  `SkinCards` renders one card per `BUILTIN_SKINS`.  Selecting applies instantly: `chooseSkin(name)` persists and re-resolves ACTIVE.  A skin has exactly ONE face now, so the old 形象 / avatar–body switch is gone, together with its seven label keys (`settings.face*`, `settings.noBody`, `settings.emptyBody`) and the two `.status-pet-face-switch` / `.status-pet-empty-body` CSS rules.  The Workshop re-reads the document on every `onSkinChange`, not only when the name moves: the artwork chunk landing keeps the same skin NAME, so a `setSkin(equal)` would bail out and leave the panel empty — `page.ts` bumps a revision to make that change visible, and `assignment-list.ts` re-reads the same way.
+- 像素是两字符一格：`..` 透明，其余是调色板下标（0 号固定透明，1–255 是颜色，上限 256 槽）。
+- 内置素材**冻结**：`src/skin/catalog.ts`（1 个皮肤、106 个动作、428 帧）就是源头，手改；
+  生成器与 codemod 早已删除，`GENERATED` 头是遗迹。
+- 读取链：`documentOf(name)`（catalog + 用户 assignment 差异，按 store 修订 memo）→
+  `resolveSkin()`（按 Artwork 身份 memo）→ `session.activeSkin()/bestSkin()`（同一份解析，
+  两层直播层画的是同一个东西）→ `platform/surface.ts`。
+- `applyDiff` 只接受已知状态与已知动作 id，空列表 = 跟随 idle；`idle` 永远有回退，不会白屏。
 
-**状态.**  Left column: 24 one-line rows — 22 states then the 2 reactions.  Right column: `StateAssignments` — the library as a checkbox per action, each a PLAYING thumbnail at `LIVE_ZOOM`, with search + 全选 + 清空.  No header (the old 80 px preview only repeated the left column and pushed the list down).  Display order is two groups (ticked first), each in library order; stored order is pure library order so the rotation never shifts.  **One knob, `--status-pet-scroll-h`** (44 vh / 360 px; 38 vh / 300 px stacked): the library reads it as `max-height`, the state column's frame as its `min-height` — two separately-written caps drift apart.  The frame is `align-self:stretch` so the divider runs the whole column; its scroller is absolutely positioned to the frame's edges (`inset:0 14px 0 0`) so the 24 rows never inflate the page and the scroller fills the column.
+## 弹窗与游戏
 
-**动作.**  A picker that searches and selects, a 1:1 pixel board beside the action's live preview (at `LIVE_ZOOM`), and a filmstrip.  Nothing writes — the artwork is authored.
+- 页面：`pet`（宠物页，允许走路）/ `status`（真话 + 在演的动作名）/ `game`。
+  三键 A/B/C 固定顺序；面板整体也是一个抚摸按钮，键要 `stopPropagation`。
+- 字幕框**定宽**（`POPUP_LINE_W`，`min(120px, 50vw)`），长句在框内滚一趟
+  （`view/line-scroll.ts`：34 px/s、两端各停 12%、周期夹在 3–20 s）。位移终点是 CSS 表达式
+  `translateX(min(0px, calc(var(--status-pet-line-w) - 100%)))`，**不是 JS 算的数**。
+  减少动态时退化成省略号，同一个框。
+- 游戏：规则全在 `game/engine.ts`（无 DOM/时钟/`Math.random`，随机源与时刻入参）；主角从
+  **当前皮肤的动作库**取（跑姿整组 2–8 帧 + 跳 + 摔，量包围盒后裁到盒子），`platform/game.ts`
+  在逻辑像素上水平镜像（素材朝左，她朝右跑），backing store ×4、透明底、整数像素。
+  一颗键管开局/跳/回旋/重开（Space / ↑ / W / 点屏）；起跳后下落越过半程再按一次是
+  弱一档的「回旋」，一次起跳只有一次，顶点不越过原地跳。 障碍上方按
+  `GAME.starChance` 挂星星，吃到连击从 1 到 5（每颗 5×连击，漏一颗清零），分数 =
+  跑程分 + 星星加分；**焦点在输入框里时一个键都不吃**。
+  只有 `run` 阶段每帧唤醒；`ready` 按 `GAME.readyFrameMs`（70 ms）慢拍换跑姿，只动
+  视觉里程（`readyTravel`）不推进世界；`over` 才用 `Infinity` 睡到下一次按键。 翻走
+  即销毁，回来是新一局。 开局等待时她就在原地跑，按下开始把相位交给 `runPoseOffset`，
+  不冻在第一帧、也不因为开局跳一下。
+  节奏来自 `firstSpawnPx 70`、`gapBase 80 + speed×0.62 + [0,28]`（开局约 1.4 s 一株，
+  最高速约 1.1 s 一株，两条跳跃不变量仍由 `test/game.test.ts` 复算）；速度
+  `speedGain 3` 到 2000 跑程分才封顶，`obstacleWeights` 让开局以单株为主、跑远了
+  双株/三株才多起来。
+- 走路：`behavior/roam.ts` 是 `rest → walk → rest` 纯策略（目标 ≥ `minTravelPx`，会转身，
+  按到达或截止结束，`dt` 夹 `maxStepMs`）；`platform/roam.ts` 只写整数 px 的 `translateX`
+  （+ `scaleX(-1)` 转身），量一次宽度、`ResizeObserver` 重量，`hold`/减少动态时**冻结在原地**。
+  没有可走的动作就**不走**（宁可站着也不滑行）。字幕始终归 dock。
+- **天空**（`view/dock/sky.ts`）：舞台里一直铺着一层布景 —— 太阳/月亮、两道山脊、云
+  （位置与节奏在 `game/sky.ts`，图是 `game/art.ts` 的像素行经 `platform/sky.ts` 烘成的
+  SVG data URI）。 它是一条 DOM 层，**不是**一条 ticker：位移只碰 `transform`、呼吸只碰
+  `opacity`，全程在合成器上，主线程一帧都不碰；`prefers-reduced-motion` 里整层
+  `animation:none`，停在 `left/top` 那个静止构图。 **三页共用这一层**：游戏页不再自己画云
+  （引擎的 `clouds` 已经删掉），翻页时 DOM 不动、动画不重来 —— 云接着飘，不是重置后再动。
+  只有信息页把它压到 14% 给字让路（`.info:not(.game)`）。
+   **太阳/月亮按电脑的本地钟走**：06:00–18:00 是太阳，其余 12 小时是月亮（`skyOrbAtMinutes`）；
+   两者共用同一道弧 —— 从左缘升起到中点最高、右缘落下（`SKY_ARC`），右半边压到分数带以下。
+   挂载后每分钟按 `Date.now()` 重算一次位置（`SKY_ORB_REFRESH_MS`，卸载时清掉定时器，
+   不是逐帧表）；`skyMinutesAt` 读的是 `getHours()` 那套本地时间，不是 UTC。
+   **云会真的挡住太阳/月亮**：每朵云另有一份同相位的「云影」（`view/dock/sky.ts`）——
+   `silhouetteUrl` 的实心剪影当 mask，底是 `SCREEN_BG`（和液晶同一条渐变，按整块屏的
+   `SCREEN_H` 铺，`background-position` 用 `SCREEN_PAD_Y + cloud.y` 对齐），盖在 orb 上
+   把那一格涂回干净的屏色，然后再由那朵半透明的墨云压上去。 不能用 `mix-blend-mode`
+   （CSS 没有 `destination-out` 这个值），也不能拿 0.431 alpha 的云墨当 mask。
+   弹窗关着时这一层整个卸载，**没有后台时钟**；第一次打开的时刻记进 `sky.since`，再开用
+   `now - since` 折成负 `animation-delay`（`game/sky.ts` 的 `skyPhaseDelay`），所以云/山/
+   太阳/月亮接的是"如果一直飘着"该到的相位，而不是第一帧（`view/dock/sky-clock.ts`）。
 
----
+## 文案与话语引擎
 
-## The pet's little machine (the popup)
+- 文本分两种：**status**（真话：tooltip / `aria-label` / live region，24 个状态名 + `toolNamed`）
+  和 **line**（voice：只在弹窗字幕显示）。dock 拥有 line 并把它当 prop 交给弹窗，一份轮换。
+- 台词五层（每语言 3192 条）：状态池 2105、桥接 527（101 个 `from>to`）、填充词 200、
+  事件 240（10 种事实/UI 边沿）、话题 120（3 种）。结构在 `behavior/line-pools.ts`，词条在
+  `labels/lines/{zh,en}.ts`。
+- `stepDiscourse` 是纯函数、表与随机源可注入。优先级固定：**事件 → 状态切换（桥接）→
+  话题边沿 → 填充词 → 序列续句 → 状态池**。序列（2–4 句）必须说完；填充词**不打断**序列记忆。
+- 节奏：基础 7–9.5 s，同一状态里逐级 ×1.5/×2/×2.5、封顶 ×3（→ 21–28.5 s）；成串最多 3 拍、
+  25% 概率紧跟一拍；减少动态时停止轮换。**没有空白拍**。
+- 两种边沿走**两个独立序号**（`view/line.ts` 的 `freshEdges`），共用会重放旧边沿。
+- 改文案：两个语言文件同改 + 在 `line-pools.ts` 挂 id（+ 必要时 `tones.ts` 打音区），
+  然后 `pnpm test`。词条缺对应、池里不可达、占位符渲染不了都会红。
 
-Click the dock pill and you get her device — in **function**, not in silhouette: a green
-LCD, three keys, and pages you can flip.
+## 存储
 
-```
-      ┌ 宠物页 ───────────────┐
-      │   鲸鱼娘 站在地面上      │        ← the whole character at LCD_ZOOM = 32 CSS px of art
-      ├ 信息页（B）───────────┤
-      │ 正在改文件…            │        ← props.status — the TRUTH
-      │ 在演：写代码           │        ← the action the dock says is playing
-      ├ 游戏页（C）───────────┤
-      │  👧 ▁▁▁▁▁▁▁ 🌵   0042 │        ← a real runner (she is the player), stage-sized
-      └──────────────────────┘
-      那句台词（固定宽度，长句在框里滚）
-[ A 抚摸 ]   [ B 状态 ]   [ C 游戏 ]
-```
-
-**A 抚摸** is the old whole-panel petting: the `petted` reaction, hearts on the LCD, and
-`onPet()` back to the dock so the animation and the caption stay in step (the
-dock no longer displays the line, but it still owns it).  (The panel is still one big pet button; the keys `stopPropagation`, or B would pet
-her on its way to the info page.)
-
-**B 状态** flips the screen to the info page: the **truth** (`props.status`) plus the action
-she is playing right now (`props.actionId`, handed down by the dock — it already knew it for
-the tone — resolved to its catalog `name`).  The status is about the AGENT, never about her.
-The pet is hidden with `visibility` — NOT unmounted, which would rebind the surface and
-restart the animation — and the ground line goes with it.
-
-**C 游戏** is a **real game** on the LCD — an endless runner, not a decoration, **whose player
-is her**: `game/hero.ts` takes the run action's WHOLE frame list (up to 8 — one action's frames
-are one animation, two frames borrowed from two actions are not), plus jump and crash frames,
-out of the ACTIVE SKIN's own action library, measures their content bounding box, and the
-driver blits that box, cycling the run poses by distance (`STRIDE_PX`), so the legs keep pace
-with the speed-up.  The
-player is therefore not drawn anywhere — change the skin and the runner changes with it.
-Rules are `game/engine.ts` (pure: no DOM, no clock, no `Math.random` — the source is
-injected), scenery is `game/art.ts` (cacti / cloud / digits), the driver is
-`platform/game.ts`.  One button does everything (start, jump, restart): Space / ↑ / W, or a
-tap.  Obstacles are cacti (short / tall / double), the speed ramps to `speedMax`, and there
-are **two invariants, both computed from `GAME`'s own knobs rather than a feel**: the spacing
-ramps so "land, then jump again" stays possible, and **a jump that leaves the ground can
-actually clear every obstacle at every speed** — the second one was negative in the shipped
-build (see §Testing).  The high score (`view/dock/record.ts`) survives a reload.
-
-The page keeps the panel's size: the canvas is the **stage's own CSS box** (`GAME.h` tall,
-`POPUP_LINE_W` wide), so one
-logical pixel is one screen pixel (backing store ×4, `image-rendering: pixelated`), and the
-canvas is **transparent** — the LCD's green and its scanlines show through, so the game
-reads as the same screen rather than a picture pasted on it.  The pet is hidden with
-`visibility` (not unmounted, like the info page) and the game draws its own ground line.
-The driver lives only while the page is open: leaving it tears the ticker down, and coming
-back starts a fresh run.  While it runs it asks for one wake per frame; the moment it is not
-`run` it asks for `Infinity` and sleeps until the next press.
-
-**There are no care meters and no feeding.**  饱食 / 心情 — the meter row, the 饱食 bar as a
-feed button, the pixel candy, the `noteFed`/`notePetted` writes, `view/dock/care.ts` and the
-`tama.meter.*` / `tama.feed` / `tama.hungry` / `tama.lonely` label keys — were taken off the
-device.  The toy keeps **one** interaction: petting, and it changes nothing but the animation.
-There is no level to raise and no decay to race, and an old document's `care` key is simply
-not read (see §Storage).  The one moment the LCD stops mirroring the dock is **walking**,
-below.
-
-**Walking (真正意义上的动).**  The body used to move only inside its canvas while the ground
-line stayed scenery.  Now she crosses it:
-
-- `behavior/roam.ts` is the **pure policy**: a `rest → walk → rest` machine over a position
-  measured as *px from the left end of the walkable range* (`stage width − pet width`, so
-  `0 / span/2 / span` are exactly flush-left / centred / flush-right — the stage is a centred
-  flex, so the two coordinate systems must agree).  A walk picks a target ≥ `minTravelPx` away,
-  faces the way it goes, and ends by *arriving* (the step clamps onto the target) or by its
-  deadline (`travel time × [1.12, 1.47]`).  `dt` comes from the previous tick, capped at
-  `maxStepMs`, so a dropped frame cannot teleport her.
-- `platform/roam.ts` is the **driver**: one `addTicker`, `translateX` of a rounded px on its own
-  layer, written only when that px or the facing changes.  The range is measured at mount and
-  re-measured through a guarded `ResizeObserver` (a layout read per frame is what `surface.ts`
-  avoids).  Its two pauses are `hold` (frozen **where she stands**, never re-centred) and the
-  shared reduced-motion ref (never walks at all).
-- `skin/walk.ts` + `WALK_ACTIONS` pick the animation: `pangxie-zoulu` first, then
-  `yuandi-piaofu-tabu`, then `gongzuozhuangtai-yuandi-duobu-zhangwang`.  The source material is
-  all "原地" (legs move, the character does not), which is exactly why the translation has to be
-  supplied here.  **No walk action ⇒ no walking** (a skin without one glides otherwise, and
-  gliding reads as a bug), and she keeps mirroring the dock instead.
-- `view/dock/popup.ts` owns the two questions the driver cannot answer: *when* (`roamActive` =
-  the pet page, no reaction playing, a walk action exists, and the dock is not
-  saying `sleep`) and *what to play* — while `walking`, the LCD plays the walk action from her
-  own library and stops following the dock, handed back the tick her legs stop.
-
-**Geometry — the panel is a SQUARE.**  It is a device, and a device whose screen is wider than
-it is tall reads as squashed; the target is **≈ 1:1** (currently **131 × 131**).  Neither side
-is written down: the width is the caption box (`POPUP_LINE_W`, 104 px) plus the screen's and the
-panel's side padding and the border, and the height is the stage plus the caption row plus the
-keys, i.e. it *grows out of* `GAME.h`.  Both live in `POPUP_METRICS` in `platform/theme.ts`,
-the CSS is assembled from those numbers, and `popupSize()` re-runs the same arithmetic so
-`test/game.test.ts` can assert `w === h` — a comment saying "keep these paired" is not a gate.
-Every overlay (info page, game, hearts) sits in a **fixed-height stage**, because the panel is
-anchored and a page flip must not resize it.  The stage height **is** the game's logical height
-(`GAME.h`, single source: the CSS reads it), so the game canvas and the stage can never
-disagree; `GAME.floor` follows it at `h − 3` (the ground line's own 3 px).  Changing either
-number changes the panel's shape, so re-run the suite rather than eyeballing it.
-
-**The LCD's colours are hard-coded on purpose** — it is a screen, not host chrome, and that
-green is the recognisable thing in a dark theme.  Its scanlines (and the ground line) are the
-only decoration, and the info page's text never takes a state tint, or "she is worried" would
-blur into "you are blocked".
-
----
-
-## The text layer (V2) + the discourse layer (V3)
-
-Two kinds of text, deliberately not the same thing:
-
-| | **status** (truth) | **line** (voice) |
-|---|---|---|
-| Where | tooltip, `aria-label`, the dock's hidden live region | the popup's caption — the ONLY place a line is displayed |
-| Source | `t(state)` / `t('toolNamed')` — 22 keys + 1 | **five layers** per locale: state pools (2105), bridges (527), continuers (200), events (240), topics (120) |
-| Chosen by | `deriveState(facts)` | `stepDiscourse` (V3): state + facts + events + topic + recency + beats + mood + tone |
-| Rendered with | nothing | live variables (`{file}` `{cmd}` `{pat}` `{q}` `{url}` `{secs}` `{n}` `{turn}` `{step}` `{nq}` `{why}` `{name}` …) |
-| Must be accurate | yes — a skin change may never move it | no, it is flavour |
-| Can rotate | no | yes — every 7–9.5 s while things change, stretching to 21–28.5 s once the state has been still for a while (never silent: a beat always shows a line) |
-
-**The dock owns the line, the popup displays it.**  `useLine` runs in `pill.ts` and the popup
-gets the very same string as a prop — one rotation, one source of truth — but the dock draws no
-text any more, so the caption on the device is the only reader.  That is why the engine runs
-**unconditionally** (the old 关闭台词 switch stopped the timer too, and a caption that vanishes
-when a status-bar setting changes is not a caption).  Petting calls back into the dock
-(`onPet`), so animation and caption still change together.
-
-**The caption box is FIXED width, and long lines scroll inside it** (`view/line-scroll.ts`:
-`planScroll` + `useLineScroll`).  A width that followed the text would re-center the dock on
-every beat, and the popup is ANCHORED, so it would breathe the whole device.  **Where it lands
-is NOT a JS number**: the keyframe ends at
-`translateX(min(0px, calc(var(--status-pet-line-w) - 100%)))`, computed by the browser, because
-a JS-computed shift cannot be re-aimed mid-animation.  The run's `key` is
-`text + geometry + duration`; **one pass only**, no re-measure.  Reduced motion falls back to
-an ellipsis in the same box.  Caption size **9 px / 11 px** matches the info page's second
-line, and the panel's height is measured around it — change one and look at the other.
-
-**How wide that box is is NOT a user setting.**  窄/中/宽 (`dockLineWidth`) and 关闭/左侧/右侧
-(`dockText`) existed only to place text in the STATUS BAR, so they were deleted with it (two
-stored fields, eight label keys).  The box is the constant `POPUP_LINE_W`, never derived from
-the viewport or the text.  Old documents carrying those fields are simply not read.
-
-**Where the context comes from.**  `seat.ts` folds DSH's signals into `PetFacts`;
-`deriveState` names the WORK; `context.ts` turns `argsRaw` into variables; `renderLine`
-substitutes them and, when one is missing, **fills a generic noun** (`VARS_FALLBACK`, zh or en
-by whether the TEMPLATE contains Han characters).  Every sentence must still stand with every
-variable empty (`test/lines.test.ts` asserts it for all ~3,200 × 2).  Commands and URLs go
-through `redactSecrets`, which blanks `--token=x` / `Authorization: Bearer x` / `API_KEY=x` —
-clipping length is NOT a privacy measure.
-
-**Pools are state-bound; actions only narrow.**  Never bind a line to an ACTION: one
-action can be ticked for several states, and `catalog.ts` action names are hard-coded
-Chinese in a 14 MB frozen chunk.  `skin/tones.ts` tags each of the 106 actions with one
-of five tones, and the surface reports the action on a **roll** (not per frame) so the
-next draw prefers that tone.  A tone change does NOT re-draw — otherwise the text would
-flap with the animation.
-
-**Sequences and bridges are what make her sound like she is following along.**
-
-- A **sequence** is 2–4 lines of ONE thought, written contiguously.  When the dwell
-  expires and the current line has a next one, the engine continues it — no dice roll.
-  A fresh draw only ever starts at a standalone line or a sequence's first line.
-- A **bridge** is a pool keyed `from>to`: on a state change the pet speaks the bridge
-  (if one is written for that transition) *before* the new state's own line.  101
-  transitions, 527 bridges — a bridge may itself be a 2-line sequence.  A `from === to` key is
-  unreachable (the engine only consults a bridge when the state CHANGED) and `test/pools.test.ts`
-  fails if one comes back.
-
-### The discourse engine (V3)
-
-Independent draws read as "reading a line every 8 seconds" no matter how much copy you
-write.  `behavior/discourse.ts` replaces the draw with a **conversation advance** — pure,
-with the tables and the random source injectable, so the whole policy is testable without
-a single real line:
-
-| rule | what it fixes |
-|---|---|
-| **recency window** (`lineRecentWindow = 24`) | she stops repeating herself; the pool is a shuffle-bag, not dice.  When the tone/mood subset is SMALLER than the window the bag cannot cover it, so the engine hands back the least-recently-used lines — the repeat gap becomes the subset size instead of collapsing to "exclude the last 4" |
-| **bursts** (`beat`, `lineBurstChance`, `lineBurstMs`) | the rhythm stops being a metronome — a thought can arrive in two quick beats |
-| **continuers** (200 murmurs) | she has something to say between sentences — and a murmur **does not break sequence memory**, so she interrupts herself and then finishes the thought.  Its `source` deliberately stays on the thing being talked about, so `LineSource` has no `continuer` variant at all |
-| **越久越稀** (`still`, `lineIdleStretch`, `lineIdleMax`) | 状态一直不换时，停顿逐级 ×1.5、×2、×2.5、封顶 ×3（7–9.5 s → 21–28.5 s）。 开场那种"有活干"的节奏是对的，但一个长工具跑几分钟之后它就只剩噪音；换状态/事实立刻归零重启 |
-| **events** (10 fact edges) | she reacts to what YOU just did (queued a message, approved, answered, failed, opened her) instead of narrating her own state; each `failed` occurrence bumps `failStreak`, and `cleared`/`retry` reset it |
-| **topics** (3 pools) | she notices the target changed / came back / that this is the Nth one — spoken **once per change**, never every beat |
-| **mood** (`failStreak`, `spoken`) | a losing streak biases worry, a fresh start biases bright, a long clean run biases calm |
-
-Order matters and is asserted: **topic edge → continuer → sequence continuation → state
-pool**.  A changed subject makes the old sentence stale; an interjection must not lose the
-thought; only then do we continue or start fresh.
-
-**Fact edges** are computed in `seat.ts` (`detectEdges`, covered kind by kind in
-`test/facts.test.ts`) and the UI edges (popup open/close) in `pill.ts`.  They are fed to the
-engine **through two independent sequence numbers** (`view/line.ts` → `freshEdges`), so one
-"you queued a message" is spoken once and never on every later beat.  Sharing one sequence
-number between the two streams was a real bug: opening the popup re-fed the last FACT edge,
-so `popupOpen` could never win and a stale `failed` inflated `failStreak` on every toggle.
-
-**Rotating text is not allowed in a live region.**  The DOCK owns the one live region — a
-visually hidden, always-mounted `role="status"` node (the popup used to own it, which meant
-a state change was announced only while the popup happened to be open, and owning it in both
-places would announce everything twice).  The line never enters it — it is not even in the
-dock any more, it is the popup's caption — and that visible caption is not hidden (hiding
-visible text is an anti-pattern).  The popup is `aria-modal`, takes focus on open, and Escape returns focus to
-the dock button.  The action picker exposes `aria-activedescendant` / `aria-controls` (arrow
-keys move a class, not a focusable row), and the clear-confirm dialog moves focus to its
-Cancel button and handles Escape.
-
-**What a user owns is now exactly two things**: which skin is active, and which of that
-skin's own actions each state plays.  The dock's line and its box went with the status-bar
-text; the toy's own condition is not a setting at all (there are no meters left to tune).
-
-**Editing copy.**  The generator and the documents are GONE.  `src/labels/lines/zh.ts` +
-`src/labels/lines/en.ts` (the entries), `src/behavior/line-pools.ts` (the pool structure)
-and `src/skin/tones.ts` (action → tone) are the source now, even though their headers still
-say `GENERATED`:
-
-- Edit the entries in BOTH locale files and keep the key sets identical — the same
-  `<state>.<NN>` and `bridge.<from>.<to>.<NN>` keys must exist in each.
-- A new entry also needs its id in the pool structure (`line-pools.ts`) and the label
-  dictionary, or it will never be drawn.
-- `pnpm test` is the check: `test/labels.test.ts` fails on a missing counterpart, an
-  unreferenced entry, or a placeholder the renderer cannot fill.
-
----
-
-## Rendering
-
-### Geometry
-
-```
-FACE = { size:128, canvasH:160, baseY:16, padX:16, maxOffset:16, canvasW:160 }
-LIVE_ZOOM     = 1/2   // the Workshop's live previews (160 → 80 CSS px)
-LCD_ZOOM      = 1/4   // the popup's LCD (32 CSS px of art)
-RESIDENT_ZOOM = 1/8   // the status bar's box (20 CSS px), canvas 1/4.8 after the crop
-RESIDENT_CROP = 3/5   // …and the status bar only looks through its middle 3/5
-```
-
-**Integer ratios only.**  Every layer renders into its full backing store and sets the CSS
-box to a whole fraction of it — the sprite is never re-rendered smaller, only the element
-shrinks, so `pixelated` stays crisp.  The one exception is the Resident layer's 1:8
-(the canvas ends up at 1:4.8, because of the crop below), which is a **resample** rather than
-a pixel-perfect scale: at that ratio nearest neighbour keeps 1 of every 23 pixels and the pet
-falls apart, so that canvas is drawn with `imageRendering: auto` (`canvasAttrs(..., smooth)`,
-asked for by `pill.ts` only).  The box is still exactly `160 × 1/8 = 20` CSS px — the same box
-the old 32 px avatar crop filled — and `test/skin.test.ts` pins that equality, because the
-status bar must not change size when the artwork does.
-
-**The status bar looks through a 3/5 window, on purpose** — a 160 px canvas is a 128 px face
-plus 16 px of headroom, and **no frame in the catalog uses `dx`/`dy`** (0 of 428), so in a 20 px
-thumbnail that ring is dead space; the canvas is scaled to 33.33 px and masked by
-`overflow:hidden` (`.status-pet-resident`), taking the character **11.6 → 19.4 CSS px**.  The
-gate (`test/artwork.test.ts`) measures all 106 actions: she and what she holds stay inside ±48 px
-of centre, while **51 lose up to 16 px of a prop** (~3.3 CSS px on screen).  Tighter than ±46
-would start cutting her — this is the one deliberate loss ("有损但看得清").
-
-### The player
-
-- **Pure reducer** (`player/timeline.ts`): `stepPlayback(state, input, out?)` → the frame to draw **plus `nextChangeMs`**: how long the picture is good for.  State-change dwell, hold/re-roll, and lead/follow mirroring are all pure, unit-testable logic.  `out` is a caller-owned result object, so a tick allocates nothing.
-  `nextChangeMs` is the **next cycle wrap**: the next frame boundary for a multi-frame animation, the cycle end for a one-frame one (or under reduced motion, where frame 0 is drawn but the rotation still rolls — and a roll *reports the action id*, which the dock turns into the line's tone, so it is not free to freeze).  It deliberately does NOT skip ahead through a hold: `advanceAnimation` only decrements `playsRemaining` when a cycle wrap is actually observed, so sleeping past the intermediate wraps stretches the hold ~2× — a real bug this design caught and rejected.
-- **`<PetCanvas>` reads the shared geometry** (`FACE` from `skin/geometry.ts`) instead of re-declaring it, so a canvas' backing store can never disagree with the surface's, and it re-binds when `interactive` flips (the element swaps between a bare `<canvas>` and a `<button><canvas>`).
-- **A deadline-driven clock, not a per-frame loop** (`player/scheduler.ts` + the thin `platform/clock.ts` adapter): every ticker answers *"when do you next need me?"* (`Infinity` = not until someone calls `wake()`), and only the tickers whose deadline has PASSED are called.  Deadline within a frame → `requestAnimationFrame` (vsync-aligned); further away → one `setTimeout`; `maxSleepMs = 1000` is a miss-the-wake net, not the rhythm.  A hidden tab arms nothing; becoming visible resumes and catches up in ONE tick (the reducer is time-based, so nothing is lost).
-  Measured over 24 states × 60 virtual seconds: **86376 → 3139 wakeups (−96.4%)**, and nothing at all while a canvas cannot draw.  A throwing ticker is reported once and parked.
-- **Visibility gate** (`platform/visibility.ts`): ONE `IntersectionObserver` for every pet canvas.  The
-  Workshop mounts 200+ canvases (106 library rows, the picker, the skin card) and almost
-  none are on screen; a canvas outside the viewport **detaches from the clock entirely** — not
-  "entered and returned early", never called.  A 320 px warm-up margin means the next row is already
-  parsed before it is visible, so scrolling never pays a first-frame parse.  No
-  `IntersectionObserver` (an old host) means "always visible" — the exact old behaviour.
-- **Surface driver** (`platform/surface.ts`): the skin is resolved **once per change**, not per frame —
-  the change event (a write, the chunk landing, another tab) is the only thing that can move it, so
-  the 110 `localStorage` reads *per rAF frame* the Workshop used to pay are gone (`readStored()`
-  still runs per React render — one `getItem` on a small string — which is what makes a cross-tab
-  write visible without an event).  The state table is cached by name too.  Then: sizing, a dirty
-  check on sprite identity **and** `dx`/`dy`, a **dirty-rectangle** `clearRect` (previous + new, not
-  the whole 160×160), and one `drawImage`.
-  `getContext('2d')` is guarded here and in `settings/frame-canvas.ts` — a host that refuses the
-  context gets a blank canvas, not a throw.
-  The surface returns a disposable that is also a `wake()` — **the contract that makes the deadline
-  clock safe**: whoever changes an input (the state ref in `pet-canvas.ts`, the skin event, the roam
-  hold ref in `popup.ts`, a `ResizeObserver`) calls it, or the surface sleeps until its own next
-  frame was due.
-- **One reduced-motion query** (`view/reduce-motion.ts`): every canvas used to build its own
-  `MediaQueryList` and listener for the same question; they now share one ref, and the shared query
-  only latches once it really installed (a host without `matchMedia` never marks itself handled).
-- **The 1:1 pixel board is ONE canvas** + a CSS graticule (`.status-pet-grid::after`, pitch
-  `100% / n`), not 16,384 `<div>`s — see the Workshop section.
-- **Take channel** (`player/sync.ts`): the dock publishes; the popup mirrors.  A stale leader (> 250 ms) is treated as absent, and a follower caps its own next wake at 200 ms so it notices within a frame.  The take is a module-level reused object — the follower consumes it synchronously, so nothing is allocated per tick.
-- **A preview canvas costs 1×1 until it paints.**  `canvasAttrs(..., deferBacking)` gives the Workshop's thumbnails a 1×1 backing store at mount (the CSS box is already final, so layout, visibility and `pixelated` are unchanged); `surface.prepare()` allocates the real 160×160 on the first tick that draws.  A settings page mounts 200+ canvases — at 100 KB each, ~20 MB reserved for rows nobody looked at.  The flag is fixed at MOUNT: `lead`/`follow` flip while walking, and a React `width` that followed it would re-allocate (clearing) the popup's canvas on every page flip.
-
----
-
-## Storage
+`localStorage['status-pet:skin']`，schema 1，就这些：
 
 ```json
-{ "v": 1,
-  "skin": "whale-chan",
+{ "v": 1, "skin": "whale-chan",
   "assignments": { "whale-chan": { "tool": ["xie-daima"] } },
-  "game": { "best": 42 } }
+  "game": { "best": 42 },
+  "sky": { "since": 1730000000000 } }
 ```
 
-That is the whole document.  `dockText` / `dockLineWidth` used to live here (the line's
-placement and box width); both settings were deleted, they are no longer part of `Stored`,
-and nothing looks them up.  They are not actively stripped either — a write merges a patch
-into the document rather than rebuilding it — so an old install's JSON may still carry them,
-unread and harmless.  The schema version does not move.
+写入是**合并 patch**，同步落盘，解析按原始文本 memo（下游缓存按对象身份）。旧文档里的
+`dockText` / `dockLineWidth` / `care` 已无意义：不读、不删、无害。最高分只在破纪录时写
+（`sanitizeBest`：整数 0..99999，否则当没记过）。 `sky.since` 是天空第一次出现那一刻的
+epoch ms —— 不是设置，也不是在后台计数：弹窗关着时动画整个卸载，再开时只拿它算相位
+（`view/dock/sky-clock.ts`；坏值/未来时间当作没记过）。素材永不入存储，只存 id。
 
-`care` (the popup pet's tummy/mood, `{ full, fullAt, joy, joyAt }`) is in the same boat: the
-meters and feeding were removed, so it is no longer part of `Stored`, nothing reads it, and a
-write leaves whatever an old install stored sitting there untouched.  `game.best` is the
-runner's high score (`view/dock/record.ts`, sanitized by `sanitizeBest` in
-`game/engine.ts`: an integer 0..99999 or nothing) — written **only when a run beats it**, so
-playing does not write the store on every death.
+## 性能机制（改播放/渲染前必读）
 
-The artwork is never stored — only ids.  Writes go through synchronously; the in-memory document is memoized by the raw storage text, and every cache downstream is keyed by object identity.  A foreign payload (an older install's document) is deliberately not interpreted — it reads as an empty store, and the next write replaces it.
+- **限期时钟**（`player/scheduler.ts` + `platform/clock.ts`）：ticker 返回"下次何时需要我"，
+  `Infinity` = 睡到 `wake()`；≤ 16 ms 用 rAF 贴 vsync，更远用一个 `setTimeout`；
+  `maxSleepMs = 1000` 是漏唤醒安全网。隐藏页不武装任何东西，恢复后**一帧内**补齐；
+  抛错的 ticker 报一次然后被停用。实测 24 状态 × 60 虚拟秒：唤醒 **86376 → 3139（−96.4%）**，
+  绘制帧逐帧一致（`test/clock.test.ts`、`test/perf-parity.test.ts`）。
+- **可见性闸**：一个 `IntersectionObserver` 管所有画布，离屏（320 px 预热边距）直接脱离时钟，
+  不是"进来了再早退"。
+- **Surface**：皮肤每次变更解析一次（不是每帧）；脏检查看 sprite 身份与 `dx/dy`；
+  `clearRect` 只清前后两块的并集；一次 `drawImage`。`getContext('2d')` 处处设防（拿不到就
+  空白，不抛）。预览画布挂载时 backing store 是 **1×1**，首帧绘制时才分配（`deferBacking`，
+  挂载时定死，不跟 `lead/follow` 变）。
+- **位图 LRU** 8 MiB 预算，重建约 20 µs，所以淘汰免费。
+- **减少动态**只有一个共享查询（`view/reduce-motion.ts`），翻转时 `wakeAllTickers()`。
+- **take 频道**：dock 发布 `{动作 id, 帧号}`，弹窗镜像；`STALE_MS = 2000`，跟随方
+  `LEAD_CHECK_MS = 200`。复用的对象，同步消费，不分配。
+- 1:1 像素板是**一块 canvas + CSS 网格线**（`--status-pet-grid-n`），不是 16384 个 div。
+- 设置页两栏共用一个旋钮 `--status-pet-scroll-h`（44vh/360px；窄容器 38vh/300px）。
 
----
+## 测试地图
 
-## Interactions
+`pnpm test` 是唯一门禁（纯 node）。分组：
 
-| Trigger | Reaction |
+| 文件 | 守什么 |
 |---|---|
-| Click the dock pill | opens/closes the popup — no `petted` |
-| Click anywhere in the popup | `petted` — in the popup AND in the dock, so the line and the caption stay identical |
-| Key **A** 抚摸 | the same `petted` — the animation and the caption, nothing else |
-| Key **B** 状态 | flips the LCD between the pet page and the info page — pets nothing |
-| Key **C** 游戏 | flips the LCD to the game page; the driver mounts there and is torn down when you leave |
-| Space / ↑ / W / tap the screen (game page only) | start a run · jump · restart after a crash — one button, three meanings |
-| mouseenter / focus while asleep | `woken` |
+| `facts` | 22 个状态都可达、优先级、DSH 未文档化形状的守卫、事实边沿顺序 |
+| `labels` `lines` `pools` | 双语对称、池↔字典双射、无不可达、占位符可渲染、变量全空仍成句、脱敏 |
+| `discourse` | 无空白拍、抽取 id 属于池、近期窗口、序列跨填充词续完、事件优先、心情、减少动态 |
+| `artwork` | `validateArtwork` 全目录、音区全覆盖、无孤儿动作、解析全性与 memo、Resident 裁切量级 |
+| `skin` | 像素编解码、几何钉、assignment 清洗、库规则、存储身份与拒写 |
+| `player` `scroll` | 乐句首尾都在中性帧、纯 reducer、`planScroll` 终点与 CSS 表达式一致 |
+| `clock` `perf-parity` | 与旧每帧循环逐帧一致、只有到期才叫醒、隐藏页不武装、端到端像素 |
+| `surface` `bitmap` | 脏矩形等价全清、1×1 延迟分配、LRU 预算与命中 |
+| `selection` | 300 个 token 不动 dock 的订阅、facts/tools 身份复用 |
+| `roam` | 不越界（含 NaN/Infinity/60 种子）、会转身会到站、帧率无关、时钟跳变不瞬移 |
+| `game` `game-driver` | 跳得起/落得下、两条不变量、回旋顶点与一次限制、星星碰撞/连击/加分、间距与生成节奏、难度权重与速度曲线、碰撞内缩、帧率无关、同种子同局、最高分只增；驱动层真的画了人/分数/星星、ready 原地跑换帧、布景比例、一键三用 |
+| `sky` | 太阳/月亮/山的盒子从 ASCII 量、太阳/月亮的弧按本地钟（06:00–18:00 太阳，其余月亮）走且 1440 分钟都不压分数、云在 `CLOUD_BAND` 里、山脊可平铺并踩在 `GAME.floor` 上、SVG 宽高与两种墨、云的实心剪影 mask 与屏同底色的云影（`SCREEN_BG`/`SCREEN_H`，一整天不压分数）、天空的 CSS 关键帧只碰 transform/opacity 且减少动态时全关、鸟已撤掉；相位锚点只存一次，重开时用 elapsed 补算负 delay |
+| `anchor` `deps` | 上下翻转/夹取/NaN 不进 style、portal 面板算"里面"；`POPUP_OK` 只认 `createPortal` |
 
-The dock is a read-out; the popup is the toy.  Only a host without `createPortal` sets `POPUP_OK` = false, and then the pill keeps `petted` and the machine is gone with it — a missing `primitives` export must never do that again (see §Dependencies).
+浏览器才验得到的：真实 `IntersectionObserver`、真实合成器、dock 行高与设置页布局有没有动。
 
----
+## 常见改动
 
-## Tuning
+**加皮肤**：`skin/catalog.ts` 加 `Artwork` → `registry.ts` 的 `BUILTIN_SKINS` →
+两个语言文件加 `settings.skin.<name>` → `skin/tones.ts` 给每个动作打音区 → `pnpm check`。
 
-```
-// behavior/tuning.ts
-TUNING = { reactToStatus: true, sleepAfterMs: 60_000, stateMinDwellMs: 150,
-           minPlays: 3, playJitter: 2,
-           lineDwellMs: 7000, lineJitterMs: 2500, slowToolMs: 45_000,
-           lineIdleStretch: 0.5, lineIdleMax: 3,
-           lineRecentWindow: 24, lineMaxBeat: 3,
-           lineBurstChance: 0.25, lineBurstMs: [1200, 2600],
-           lineContinuerChance: 0.22, lineContinuerMs: [2500, 5000],
-           lineEventMs: [1500, 3000], topicManyAt: 4 }
-```
+**加状态**：先找到**真实信号**（没有信号的会先被 `facts.test.ts` 判死）→
+`vocabulary.ts`（`PetState`/`STATES`/`STATE_NAMES`）→ `facts.ts` 的 `deriveState` 分支
+（工具类再加 `tool-catalog.ts` 一行）→ 两个语言文件加台词并在 `line-pools.ts` 挂 id →
+`catalog.ts` 状态表给动作（每个动作至少属于一个状态、每个状态至少有一个动作）→
+`settings.hint.<state>` 与状态标签 → `pnpm check`。
 
-`lineDwellMs` is deliberately its own knob: an animation cycle is 1.2–3.4 s, and text
-that fast cannot be read.  A state change and a facts-signature change bypass it;
-`prefers-reduced-motion` stops the rotation entirely.  `slowToolMs` is when "waiting"
-becomes the honest story and the pet switches from the work (`shell`) to the wait (`slow`).
-The V3 knobs above shape the *rhythm of the conversation*: how long before a line may
-repeat, how long a burst may run, how often a murmur slips in, how fast a reaction lands.
+## 手工验收（node 测不到的部分）
 
-`lineIdleStretch` / `lineIdleMax` are the **lean-back**: `still` counts the beats advanced
-inside ONE state, and the normal dwell is multiplied by `1 + lineIdleStretch × still`,
-capped at `lineIdleMax`.  A state or fact change resets it, so the 7–9.5 s cadence is what
-you get whenever something is actually happening; a long tool that just sits there decays
-to 21–28.5 s.  Measured on the real tables, 60 virtual minutes with one long tool running
-(no state change): **6.9 → 2.9 lines/min**.  The lean-back is the ONLY thing that thins the
-talk out — every beat that lands still says a line; there is no silent beat.
-
-The toy's own knobs are deliberately NOT here: `ROAM` in `behavior/roam.ts` (`speed` 15 px/s,
-`edgePx`, `minTravelPx`, `minSpanPx`, the wake/rest windows, `walkSlack`, `maxStepMs`): how
-much she wanders is the toy's own business.  The numbers are small on purpose — she walks
-across ~60 px of LCD (the stage's width minus her own 32 px), so 15 px/s is one body-width
-every ~2 s, a stroll rather than a dash,
-and `restMs` (3.5–9.5 s) is deliberately longer than a walk (~2–4 s): she is a pet standing
-on a screen, not a screensaver.
-
-`GAME` in `game/engine.ts` is the other such block (`gravity`, `jumpV`, `speed0`/`speedMax`/
-`speedGain`, `gapBase`/`gapPerSpeed`/`gapExtra`, `scorePerPx`, the collision insets, the
-`restartGuardMs` cooldown).  It is the game's own difficulty curve, so it does not belong in
-`behavior/tuning.ts` either — and it is **not free to retune**: `test/game.test.ts` derives
-BOTH invariants from these numbers, so shrinking `gapBase`, raising `speedMax` or raising
-`jumpV` without touching the rest turns the suite red, which is the point.  Two of its values
-are not knobs at all but **consequences of the stage**: `playerW/playerH` must equal what
-`heroFor()` measures (the test reconciles them within 1 px), and `jumpHeight()` may not exceed
-`floor − playerH`, because the stage height is the ceiling and a taller jump would clip her head.
-
----
-
-## Development
-
-### Build
-
-`pnpm build` → tsdown (IIFE, two artifacts; `client.js` is minified, the artwork chunk is
-not).  `pnpm dev` adds `--watch`.
-
-### Performance
-
-`pnpm perf` runs `perf/` (node, injected clock and canvas, the REAL `src/` modules) — the only
-honest way to argue about this plugin's cost, since wakeups, reducer calls, real redraws,
-allocations and resident bytes are invisible in a profiler on a fast machine.  Two rules: it
-never writes into `src/`, and any optimisation landing in `src/` shows up in the table.
-
-### Edit cycle
-
-`src/` → rebuild → refresh.  `cordis.patch.yml` / `package.json` → reinstall bundle.
-
-### Adding a skin
-
-1. Add its `Artwork` to `src/skin/catalog.ts`.
-2. Add its name to `BUILTIN_SKINS` in `registry.ts`.
-3. Add `settings.skin.<name>` to both locale files (`src/labels/en.ts`, `zh.ts`).
-4. `pnpm build`, run `pnpm test` (the artwork gate picks up the new skin automatically), then
-   refresh and check it by hand.
-
-### Adding a state
-
-1. **Find the signal first.**  A state without a real fact that reaches it is decoration.
-   `test/facts.test.ts` asserts that every state is reachable from a constructed fact
-   combination, so a state you add without a signal fails the suite.
-2. Add `PetState` to `vocabulary.ts`, plus `STATES` and `STATE_NAMES`.
-3. Add a `deriveState` branch in `facts.ts` (and, if it is a tool category, a row in
-   `tool-catalog.ts`).
-4. Add copy directly to `src/labels/lines/zh.ts` and `en.ts` (same keys), wire the ids into
-   `src/behavior/line-pools.ts`, and tag any new action in `src/skin/tones.ts`.
-5. Give it artwork: assign actions in `src/skin/catalog.ts`'s state table (every action
-   must belong to at least one state, and every state to at least one action —
-   `test/artwork.test.ts` enforces both); tag any new action in `src/skin/tones.ts`; add the
-   `settings.hint.<state>` key and the status label to both locales.  (`library.assign`
-   refuses an unknown state name, so a typo cannot mint a phantom state row.)
-6. `pnpm test` (the copy contract, the truth table and the tone coverage all re-check), then
-   `pnpm build` and exercise it by hand.
-
----
-
-## Testing
-
-`pnpm test` runs the whole gate — nineteen files, 225 tests, all green in ~1 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
-
-```bash
-pnpm typecheck   # tsc --noEmit (src AND test)
-pnpm test        # node --experimental-strip-types --test test/*.test.ts
-pnpm check       # both
-pnpm perf        # the measurement harness (perf/), not a gate
-pnpm build       # then refresh the DSH web GUI
-```
-
-What it covers, in the order the old suite used to cost the most:
-
-- **the state truth table** (`facts.test.ts`): all 22 states reachable from a constructed
-  fact combination, the priority order, and the shape guards around DSH's undocumented
-  objects (`toPendingFact` / `toRunningTools` / `toStreamKind` / `detectEdges`);
-- **the copy contract** (`labels.test.ts`, `lines.test.ts`): zh/en key symmetry, the pool ↔
-  dictionary bijection, no unreachable entry, no unfillable placeholder, and the rule that
-  **every line still reads with every variable missing**;
-- **the pool structure** (`pools.test.ts`): sequences contiguous `1..of` with one tone,
-  every fact-edge name has a pool, no duplicate ids, no unreachable self-bridge;
-- **the discourse engine** (`discourse.test.ts`): no blank beat in any state, every drawn
-  id belongs to a pool, the recency window and its least-recently-used fallback, sequence
-  completion across a murmur, event priority, the mood counter, reduced motion;
-- **the artwork** (`artwork.test.ts`): `skin/validate.ts` over the whole catalog, tone
-  coverage, no orphan action, resolution totality and memoization, the registry's
-  refuse-to-half-install rule, and the Resident window's trim (measured over every frame:
-  how many actions lose how many pixels — the status bar may trim prop fringe, never more);
-- **the wardrobe** (`skin.test.ts`): the pixel codec, the geometry pins, the assignment
-  sanitizer, the library rules, storage identity and the refused-write path;
-- **the player and the line box** (`player.test.ts`, `scroll.test.ts`): the pure tick
-  reducer, the rotation policy, and `planScroll`'s endpoint pinned to exactly what the CSS
-  expression computes;
-- **the walk** (`roam.test.ts`): she never leaves the walkable range — under NaN, Infinity,
-  out-of-range and 60 real pseudo-random seeds — the state machine really starts, turns to
-  face, arrives and rests (both directions), `dt` is frame-rate independent and clamped, a
-  clock jump stops her in place instead of teleporting, and the walk ids are pinned against
-  the frozen catalog;
-- **the game** (`game.test.ts`, `game-driver.test.ts`): the jump really leaves the ground and
-  really lands, obstacles enter from off-screen and keep moving left, the speed caps, a crash
-  freezes the world and refuses a restart for `restartGuardMs`, a graze does not count as a
-  hit, 30 fps and 120 fps land within half a pixel of each other, a 10-second clock gap does
-  not teleport an obstacle, one seed reproduces one run exactly, and the high score only ever
-  climbs.  **Both invariants are derived, not felt**: the spacing one (a landing always leaves
-  time for the next jump, at every speed) and `passMargin` — for every obstacle kind at
-  `speed0` AND `speedMax`, "time above it" minus "time to pass it" must stay positive with
-  ≥150 ms to spare.  That second assertion is **mutation-checked**: restoring the old
-  `gravity 760 / jumpV 172 / playerW 20 / speed0 46` turns it red with `small@46 … -110ms`,
-  which is exactly the bug the user hit ("跳不过去").  The player's own box is reconciled
-  against `GAME.playerW/playerH` (within 1 px), each pose's feet are pinned to the floor line
-  and the apex to inside the canvas.  The driver is measured in **pixels**: a ×4 backing
-  store, her and the score really in the buffer, one key doing start/jump/restart, `onBest`
-  firing exactly once, and the gap not moving anything;
-
-- **the deadline clock** (`clock.test.ts`): parity against a 1 ms reference and against the old
-  every-vsync loop (same frames, same order; never earlier than authored, never later than the
-  old loop), one wake per real frame change (60 s / 3750 vsyncs → ~400 wakes), `Infinity` does
-  not starve, only DUE tickers are called, `wake()` re-arms next frame, a hidden page arms
-  nothing, resuming catches up in ONE tick, a throwing ticker is parked, `NaN` is not a spin;
-- **the surface, in pixels** (`surface.test.ts`): the dirty rectangle is byte-identical to a
-  full clear (the test was mutation-checked: it FAILS if the clear is removed), a preview canvas
-  stays 1×1 until it paints, a blank skin never allocates, reduced motion paints frame 0;
-- **the bitmap budget** (`bitmap.test.ts`): the LRU honours its byte budget, touches update the
-  order, a hit does not rebuild, an evicted frame rebuilds identically;
-- **the store selectors** (`selection.test.ts`): 300 streamed tokens move nothing the dock
-  re-renders on, and `facts`/`tools` keep their identity while their inputs do not;
-- **the popup's own mechanics** (`anchor.test.ts`): placement above / flipped below / clamped
-  when neither side fits / non-finite measurements never reaching an inline style as `NaN`, and
-  `isOutsideTarget` counting the PORTALED panel as inside (or a click on the popup would close it);
-- **the host-dependency contract** (`deps.test.ts`): `POPUP_OK` is TRUE on a 0.3.0-rc.4
-  primitives table (no `useAnchoredPosition`), TRUE on the older table and TRUE with no
-  primitives at all — FALSE only without `createPortal`.  The regression that broke the click.
-
-It is a gate on the *pure* layers — and, since this round, on `platform/surface.ts` and the
-scheduler, because both were written as a pure core around an injected clock and canvas.  What
-is still browser-only is the *lifecycle*: the real `IntersectionObserver`, the real compositor,
-and whether the dock's row height or the Workshop's layout moved — argued in the code, exercised
-by hand.
-
-Verification is therefore **suite + build + manual**:
-
-```bash
-pnpm typecheck   # tsc --noEmit
-pnpm test        # the gate
-pnpm build       # then refresh the DSH web GUI
-```
-
-### Manual checklist
-
-1. Whale-chan at the far left, bobbing and blinking.  Hover → instant tooltip; focus → ring.
-2. Click → **the machine** above the pet: a green LCD with the 32 CSS px body standing on its
-   ground line, the SAME frame the dock is playing, the caption (the line's only home), and
-   three keys.  **No meters** — the 饱食 / 心情 row is gone.  A (or clicking the panel) →
-   hearts + a `petted` caption, animated in the popup and in the dock at once, and nothing
-   else changes; B → the info page (the real status + 在演：<动作名>), the pet hidden and the
-   key lit; C → the game page.  Escape / outside click closes.
-3. **C → 游戏**: the LCD turns into a runner **starring her** — she faces RIGHT (the artwork
-   faces left; the driver mirrors it), feet on the ground line, legs alternating.  Press Space
-   and she jumps **over** a cactus rather than into it; a crash plays the crash pose and the
-   screen shows the score and the best.  Press again and it restarts; the best survives a
-   reload.  The **panel does not change size** on the flip (the game canvas is the stage's own
-   box, `GAME.h` tall), the LCD's green and scanlines still show through, and the pixels are crisp.
-   Leave the page and come back: a fresh run, not a resumed one.  While the page is open,
-   typing in the composer must NOT make her jump — the jump keys are only swallowed when focus
-   is not in a text field.
-4. Send message: `think` → `reasoning` → `preparing` → a tool state (`shell` on a command,
-   `read` on a file, `search` on grep, `write` on an edit) → `stream` → `done` → `sleep`.
-   A stuck step past 45 s flips to `slow` on its own.
-5. Settings → skin cards, then 状态/动作 (the 形象 switch is **gone**).  The right column is the
-   library alone — **no preview header** — every row a playing 80 px thumbnail.  The 24-row state
-   column **scrolls inside its own box**: scroll to the bottom, pick a reaction, and the page must
-   not have jumped; divider AND scroll box both reach the bottom (no blank band).
-6. 动作 view: picker, 1:1 board, live preview, filmstrip — nothing writes.
-7. Change assignment → dock and popup play it.  Reload → it persists.
-8. The status bar is **animation only** — no text beside the pet, ever.  She is the WHOLE
-   character (`RESIDENT_ZOOM`) in the same 20 CSS px box, so the row height must not change;
-   the pill is narrower now.  She fills the frame: the window is the middle 3/5
-   (`RESIDENT_CROP`), so she is ~1.67× bigger — her body is never clipped (a prop's edge may be,
-   by up to 3.3 CSS px).
-9. Open the popup: the caption names the file on a `read`, the command on a `shell`, the pattern
-   on a `search`, the seconds on a `slow`, and changes every 7–9.5 s without repeating.  Long
-   lines scroll inside the fixed box; the panel does not breathe.  Click the panel: hearts AND
-   the caption switch to a `petted` line together.  **Nothing can hide the caption** — there is
-   no 关闭台词 switch, and it must not care about any status-bar state.
-10. Settings: the two display rows are **gone** (皮肤 cards then 状态/动作 directly); no
-   台词位置 / 台词宽度 controls, and stored values for them change nothing.  With VoiceOver on:
-    a state change is announced once, rotating lines never.
-11. Through several states (read → edit → shell → done): each transition **picks up the
-    previous line** (a bridge), and a **sequence** finishes before an unrelated line.  She must
-    not repeat a line she used minutes ago.
-12. Send a message while she is working: she reacts **immediately** ("收到，排上队了") rather
-    than at her next beat — same for approving, answering, a failure, opening/closing the popup.
-13. Point her at three or four different files in one turn: the first switch comments on the
-    target changing, the fourth on the count — **not** on every subsequent line.
-14. Rhythm: mostly 7–9.5 s apart while things change, sometimes two close together; leave one
-    state running and the gaps stretch (×1.5, ×2, … ×3 = 21–28.5 s).  A short murmur ("嗯…")
-    slips in during a long tool and the thought still finishes.  **No blank beat**: the caption
-    never goes blank or shrinks, and the dock's neighbours never shift.
-15. **She walks** (popup open, ~15 s): she stands, then travels across the ground line — not
-    sliding from the middle — and turns to face the way she goes.  The panel must NOT move (it
-    is anchored to the pill, not to her).  Pet her mid-walk: she stops **where she is**, plays
-    `petted` there, then carries on from that spot.  Same for B 状态.  Asleep
-    (`sleepAfterMs`), she stops patrolling where she stands.  Under `prefers-reduced-motion`
-    she never walks — centred, playing the dock's frame.  Reopen the popup: back to the middle
-    (per-open, deliberately not stored).
+1. dock 最左、只有动画无文字；行高不变，悬停有 tooltip、聚焦有焦点环。
+2. 点击 → 绿色液晶 + 字幕 + 三键；面板 147×147，翻页不改变尺寸；A 抚摸出爱心且字幕同步；
+   B 显示真话与「在演：<动作名>」；Esc/外点关闭并回焦。
+3. C 游戏：一打开她就在**原地跑**（还没按开局，不能自动开始）；按下后脚步接上继续跑；
+   开局一秒内第一株仙人掌就进来，之后约 1.2–1.5 s 一株；
+   跳得过高矮仙人掌；下落越过半程再按能回旋一次；接近顶点能吃到星星，左上角出现星 + 连击数，
+   漏一颗消失，分数加 5/10/…/25；撞死定格、分数与最高分可见；重开正常；
+   重载后最高分还在；游戏页开着时在输入框打字不会让她跳。
+4. 发一条消息：think → reasoning → preparing → 工具态（shell/read/search/write）→ stream →
+   done → sleep；单步超过 45 s 自动转 `slow`。
+5. 设置页：皮肤卡 → 状态/动作；24 行状态栏在**自己的滚动框**里滚，页面不跳；动作视图只读。
+6. 改分配 → dock 与弹窗立刻换动作；重载后保留。
+7. 台词：read 报文件名、shell 报命令、search 报模式、slow 报秒数；7–9.5 s 换一句且不复读；
+   长句在框内滚一趟；状态切换会先接上一句（桥接）；序列会说完；同状态久了变稀（最多 ×3）。
+8. 走路：打开弹窗 0.7–2.2 s 后她会走第一段（之后每 3.5–9.5 s 歇一次），会转身，面板不跟着动；
+   中途摸她/翻 B 就停在原地，之后从原地继续；睡着不走；减少动态下永远居中。
+9. 天空：弹窗里能看到太阳/月亮、两道山脊、缓缓飘过的云；**白天（06:00–18:00）是太阳、
+   其余时间是月亮**，位置按电脑本地钟沿同一条弧从左走到右（改系统时间或等过整点看它换）；
+   一整天都不压右上角分数；云飘过太阳/月亮时，**那一块会被云盖掉**（看得出是被云的
+   剪影咬掉，不是整轮一起变淡）。 **翻到游戏页，同一片天接着动**（云不重置、不消失）；
+   信息页它们淡到几乎看不见；系统开「减少动态」时整片天**静止**（位置仍按时间对）；
+   面板仍是 147×147，翻页不变。 关掉弹窗过一会儿再开（或刷新页面再开），
+   云/山/太阳/月亮从它"如果一直飘着"的相位接着走，不是回到第一帧。

@@ -14,7 +14,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { GAME } from '../src/game/engine.ts';
+import { CLOUD_BAND, GAME, OBSTACLE_SIZE, starTop } from '../src/game/engine.ts';
+import { DIGIT_H, STAR_SIZE } from '../src/game/art.ts';
 import { startGame } from '../src/platform/game.ts';
 import type { GamePhase } from '../src/game/engine.ts';
 import { installCatalog } from '../src/skin/registry.ts';
@@ -31,6 +32,32 @@ const HERO_ART = artworkOf('whale-chan');
 // ── 一块记得像素的画布 ──
 
 const INK = 1;
+
+/** 云那条带子的下沿 —— 也是"只可能是仙人掌"的分界线。 */
+const CLOUD_BOTTOM = CLOUD_BAND[1];
+
+/** 一块矩形里**有墨的最小包围盒**（没有墨就返回 null）。 用来问"那里画了多高的
+ *  东西"，比逐点断言结实：仙人掌换了剪影、换了位置，盒子仍然量得出来。 */
+function inkBox(
+  canvas: FakeCanvas,
+  rect: { x0: number; x1: number; y0: number; y1: number },
+): { x: number; y: number; w: number; h: number } | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let y = Math.max(0, rect.y0); y < Math.min(GAME.h, rect.y1); y++) {
+    for (let x = Math.max(0, rect.x0); x < Math.min(canvas.width / 4, rect.x1); x++) {
+      if (!canvas.ctx.ink(canvas, x, y)) continue;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (minX === Infinity) return null;
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
 
 class FakeCanvas {
   style: Record<string, string> = {};
@@ -165,6 +192,18 @@ class FakeContext {
   }
 }
 
+/** 主角那一格墨的指纹 —— 只用来问「跑姿帧换没换」。 比「有墨」更细：原地跑时
+ *  她一直在同一个位置，只有轮廓/腿的像素会变。 */
+function heroInk(canvas: FakeCanvas): string {
+  let out = '';
+  for (let y = GAME.floor - GAME.playerH; y < GAME.floor; y++) {
+    for (let x = GAME.playerX; x < GAME.playerX + GAME.playerW; x++) {
+      out += canvas.ctx.ink(canvas, x, y) ? '#' : '.';
+    }
+  }
+  return out;
+}
+
 // ── 假 DOM + 假时钟 ──
 
 type MockContext = {
@@ -265,14 +304,83 @@ test('画布：按逻辑宽度 × 4 的 backing store，跑起来之后真的画
   }
   assert.ok(inked > 60, `她被画出来了（${inked} 个像素）`);
 
-  // 分数在右上角：那里必须也有墨。
-  let scoreInk = 0;
-  for (let y = 3; y < 3 + 5; y++) {
-    for (let x = WIDTH - 30; x < WIDTH - 2; x++) {
-      if (game.canvas.ctx.ink(game.canvas, x, y)) scoreInk++;
+  // 分数在右上角：那里必须也有墨，而且是**五位 5×7 的数字**那么宽那么高。
+  const score = inkBox(game.canvas, {
+    x0: WIDTH - 40, x1: WIDTH, y0: 0, y1: DIGIT_H + 3,
+  });
+  assert.ok(score, '分数被画出来了');
+  assert.ok(score.w >= 20, `分数有 ${score.w}px 宽（五位数字，不是三位）`);
+  assert.ok(score.h >= DIGIT_H, `分数有 ${score.h}px 高`);
+});
+
+test('ready：还没按开局她就在原地跑；按下去以后脚步接着走', (t) => {
+  const game = mount(t);
+  game.run(48);
+  assert.equal(game.phase(), 'ready', '只是跑姿，还没自己开局');
+  const a = heroInk(game.canvas);
+
+  game.run(210);
+  const b = heroInk(game.canvas);
+  assert.equal(game.phase(), 'ready', '跑了一阵也仍等按键，不会自动开始');
+  assert.notEqual(b, a, 'ready 页的跑姿在换帧（不是冻在第一帧）');
+
+  game.handle.press();
+  game.run(16);
+  assert.equal(game.phase(), 'run');
+  const c = heroInk(game.canvas);
+  game.run(160);
+  const d = heroInk(game.canvas);
+  assert.notEqual(d, c, '开局之后跑姿继续动');
+});
+
+test('画布：仙人掌画成了和主角成比例的大小（不是远处的小草）；天空不归它画', (t) => {
+  const game = mount(t);
+  game.run(32);
+  game.handle.press();
+  game.run(16);
+
+  // 撞死之前一直跑：屏上一定经过好几颗障碍。
+  let guard = 0;
+  let tallest = 0;
+  let widest = 0;
+  let skyInk = false;
+  let sawStar = false;
+  while (game.phase() === 'run' && guard++ < 4000) {
+    game.run(16);
+    // 障碍在主角右边那一段地面上：地面线之上、云带之下的墨只可能是仙人掌。
+    const cactus = inkBox(game.canvas, {
+      x0: GAME.playerX + GAME.playerW + 2, x1: WIDTH,
+      y0: CLOUD_BOTTOM, y1: GAME.floor,
+    });
+    if (cactus) {
+      tallest = Math.max(tallest, cactus.h);
+      widest = Math.max(widest, cactus.w);
+    }
+    // 星星在仙人掌正上方、主角跳起来的那一带（云带以下、地面上）。 一帧里那里有墨
+    // 就说明驱动真的把奖励画出来了，不是只在引擎里记了一笔账。
+    if (!sawStar && inkBox(game.canvas, {
+      x0: GAME.playerX + GAME.playerW + 2, x1: WIDTH,
+      y0: starTop(), y1: starTop() + STAR_SIZE.h,
+    })) {
+      sawStar = true;
+    }
+    // 天空（太阳 / 云 / 山 / 鸟）现在是弹窗那条**一直在**的 DOM 层画的（CSS 动画，
+    // 宠物页和游戏页是同一份、翻页不重置）。 画布上不该再有天 —— 有就是两套云叠着。
+    // 右上角的分数在 x ≥ WIDTH-32，把它让开；新加的星星占 starTop..+5 那一条，
+    // 所以只查它**上面**那块天空，别把奖励误判成云。
+    if (!skyInk && inkBox(game.canvas, { x0: 0, x1: WIDTH - 40, y0: 0, y1: starTop() })) {
+      skyInk = true;
     }
   }
-  assert.ok(scoreInk > 8, `分数被画出来了（${scoreInk} 个像素）`);
+
+  // 旧的一株是 5 × 7 / 5 × 10：比她的脚踝还矮，正是"和人物的比例不相当"。
+  assert.ok(tallest >= 11, `最高的仙人掌只有 ${tallest}px 高（旧版才 10px）`);
+  assert.ok(tallest <= OBSTACLE_SIZE.tall.h, `仙人掌 ${tallest}px 高过了它的盒子`);
+  assert.ok(widest >= 8, `最窄的仙人掌也有 ${widest}px 宽（旧版才 5px）`);
+  assert.ok(widest <= Math.max(...Object.values(OBSTACLE_SIZE).map((size) => size.w)),
+    `仙人掌 ${widest}px 宽过了最宽的那一类`);
+  assert.equal(sawStar, true, '驱动把星星画在仙人掌上方');
+  assert.equal(skyInk, false, '游戏画布不该再画天空：云和太阳在 DOM 天空层里');
 });
 
 test('一颗键管三件事：开局、起跳、重开', (t) => {

@@ -5,14 +5,24 @@ what your agent is doing — sleeping, thinking, running tools, waiting for your
 approval, or just being done.  Click her and a little **Tamagotchi** pops up: a
 green screen with her body, the line she is saying, three keys (A 抚摸 / B 状态 /
 **C 游戏**) and the same animation the dock is playing, scaled down to fit the screen.  C is a real
-game: a Chrome-dino-style endless runner on the LCD **whose player is her** — the
-run/jump/crash poses are cropped out of her own action library (`src/game/hero.ts`),
-mirrored to face right, so changing the skin changes the runner.  One key
-(Space / ↑ / W, or a tap) starts, jumps and restarts, the cacti come faster as the
-score climbs, and your high score survives a reload.  There are **no care meters and
-no feeding** — petting is the toy's one interaction, and it changes nothing but the
-animation.  She also **walks**: the body travels along the LCD's ground line, turns
-to face the way it goes, and stops where it stands when you pet her or flip the page.
+  game: a Chrome-dino-style endless runner on the LCD **whose player is her** — the
+  run/jump/crash poses are cropped out of her own action library (`src/game/hero.ts`),
+  mirrored to face right, so changing the skin changes the runner.  One key
+(Space / ↑ / W, or a tap) starts, jumps and restarts; once you are falling past half
+the jump, the same key adds one air hop.  Cacti now arrive about every 1.2–1.5 s —
+the first one is on screen in under a second — and the speed ramp is spread over
+roughly a minute instead of topping out after thirty seconds.  A star floats over
+about three in five cacti: chain them for 5 → 10 → 15 → 20 → 25 bonus points, and
+miss one to reset the chain.  Your high score survives a reload.  The scenery is drawn to her
+scale — four cactus kinds with 4–5 silhouettes each, six clouds that spawn at
+different sizes, heights and depths, and 5×7 score digits.  There are **no care meters and
+  no feeding** — petting is the toy's one interaction, and it changes nothing but the
+  animation.  She also **walks**: the body travels along the LCD's ground line, turns
+  to face the way it goes, and stops where it stands when you pet her or flip the page.
+  The popup's sky follows your computer's clock: from 06:00 to 18:00 a pixel sun
+  arcs across it, and the other twelve hours hand the same arc to a crescent moon.
+  Clouds really pass in front of it: while a cloud crosses the sun or moon, the part
+  behind its silhouette is cut out to the same LCD green.
 
 ---
 
@@ -34,7 +44,8 @@ src/
                (sequences, bridges, murmurs, events, topics, mood), i18n context,
                the pool structure, the walk policy, tuning
   game/        the popup's runner, pure: the whole ruleset (jump physics,
-               obstacle spacing, collision, score), the scenery art, and hero.ts —
+               obstacle spacing, collision, score), the scenery art, the local-time
+               sun/moon arc, and hero.ts —
                the PLAYER cropped out of the active skin's own actions — no DOM,
                no clock, no Math.random
   labels/      the two locales: ~3,200 speech lines each + the settings copy
@@ -79,11 +90,16 @@ game feels under your fingers — is the manual checklist in `AGENTS.md`.
 ```json
 { "v": 1, "skin": "whale-chan",
   "assignments": { "whale-chan": { "tool": ["xie-daima"] } },
-  "game": { "best": 42 } }
+  "game": { "best": 42 },
+  "sky": { "since": 1730000000000 } }
 ```
 
 That is the whole document: which skin, which of its own actions each state plays,
-and your best run at the dino game.  (An older install's JSON may still carry `dockText`
+your best run at the runner, and one timestamp for the popup sky's phase.  The sky
+does not keep a timer while the popup is closed — the layer is unmounted — but on the
+next open `now - sky.since` is folded into the CSS animations' negative delay, so the
+clouds, hills and sun or moon pick up where they *would* have drifted to instead of starting
+from the first frame.  (An older install's JSON may still carry `dockText`
 / `dockLineWidth` — the status-bar line's placement and width.  Those two settings were
 deleted when the status bar became animation-only; nothing reads them.  A still older
 one may carry `care`, the popup pet's tummy/mood: the meters and feeding were removed,
@@ -94,7 +110,7 @@ The artwork (14 MB of pixel data) is never stored — only a handful of action i
 The diff is written against the authored assignment, so a state the user never
 touched keeps following the artwork.
 
-`game.best` is the dino runner's high score — written only when a run beats it, so
+`game.best` is the runner's high score — written only when a run beats it, so
 playing does not write the store on every crash.
 
 ---

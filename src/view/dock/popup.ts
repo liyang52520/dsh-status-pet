@@ -18,9 +18,11 @@
 //             back to the dock so the animation and the caption stay in step
 //   B 状态  → the LCD flips to the info page: the real status and the action
 //             she is playing right now.  Nothing invented.
-//   C 游戏  → a REAL game on the LCD: a dino runner.  Space / ↑ / W jumps,
-//             tap the screen jumps, the score is the distance, the high score
-//             survives a reload (view/dock/record.ts).  Its rules are
+//   C 游戏  → a REAL game on the LCD: a one-key cactus runner.  Space / ↑ / W
+//             jumps, a tap does too; after falling past half the jump the same
+//             key gives one air hop.  Stars over cacti build a 5-step combo
+//             bonus on top of the distance score.  The high score survives a
+//             reload (view/dock/record.ts).  Its rules are
 //             src/game/engine.ts (pure, unit-tested); src/platform/game.ts
 //             draws it on the same shared clock as everything else.
 //
@@ -58,6 +60,7 @@ import { useLineScroll } from '../line-scroll.ts';
 import { PetCanvas } from '../pet-canvas.ts';
 import { startRoam } from '../../platform/roam.ts';
 import type { RoamHandle } from '../../platform/roam.ts';
+import { SkyLayer } from './sky.ts';
 import { startGame } from '../../platform/game.ts';
 import type { GameHandle } from '../../platform/game.ts';
 import type { GamePhase } from '../../game/engine.ts';
@@ -303,6 +306,9 @@ export function DockPopup(props: {
     ref: stageRef,
     className: 'status-pet-tama-stage' + (away ? ' info' : '') + (page === 'game' ? ' game' : ''),
   },
+    // 天：太阳、山脊、云 —— 全是 `game/art.ts` 的像素行，和游戏画布上那批云
+    // 同一个来源。 它是一条 DOM 层（不是 canvas）：动静都在合成器上，主线程零成本。
+    h(SkyLayer),
     h('div', { className: 'status-pet-tama-petwrap' + (away ? ' hidden' : '') },
       // 再包一层给走路：位移写的 `transform` 归它独占，画布自己的 width/height 归
       // surface 管，两层互不打架。
@@ -336,7 +342,9 @@ export function DockPopup(props: {
         },
           h('canvas', { ref: gameRef, className: 'status-pet-tama-game-canvas' }),
           gamePhase === 'ready'
-            ? h('span', { className: 'status-pet-tama-game-hint' }, t('tama.game.start'))
+            ? h('span', { className: 'status-pet-tama-game-hint' },
+                h('i', { key: 'jump' }, t('tama.game.start')),
+                h('i', { key: 'tip' }, t('tama.game.tip')))
             : gamePhase === 'over'
               ? h('span', { className: 'status-pet-tama-game-hint over' },
                   h('i', { key: 'a' }, t('tama.game.over', { score: gameScore })),

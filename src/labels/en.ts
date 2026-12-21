@@ -34,9 +34,10 @@ export const en = {
   'tama.key.game': 'Game',
   /** The game page: start hint, game-over hint, the canvas' accessible name. */
   'tama.game.start': 'Space / tap to jump',
+  'tama.game.tip': 'Air hop · star combos',
   'tama.game.over': 'Ouch · {score}',
   'tama.game.best': 'best {best} · tap to retry',
-  'tama.game.label': 'Dino runner: space or tap to jump',
+  'tama.game.label': 'Whale-chan cactus runner: space or tap to jump, hop in the air, chain stars',
   /** The info page's second line: the action she is playing (its catalog name). */
   'tama.playing': 'Playing: {name}',
   'tama.playingNone': 'Nothing playing right now',

@@ -4,8 +4,8 @@
 //
 //   1. **共用一帧**。 不新开 rAF，注册到 platform/clock.ts 那个共享 ticker 上；隐藏
 //      标签页一起停，弹窗关掉就整个摘掉。
-//   2. **该睡就睡**。 只有 `run` 阶段需要贴帧（engine 的 `nextWakeMs`）；ready / over
-//      以及被暂停时返回 `Infinity` —— 那段时间是**零**唤醒，等 `press()` 或 `wake()`。
+//   2. **该睡就睡**。 `run` 贴帧；`ready` 按 `readyFrameMs` 慢一拍地醒来，只为让
+//      她原地跑（不推进世界）；`over` 才返回 `Infinity` 等 `press()` / `wake()`。
 //   3. **量一次宽度**。 舞台宽度只在挂载和容器真的改尺寸时量（ResizeObserver 有就用），
 //      每帧读 `clientWidth` 会强制同步排版。
 //
@@ -15,26 +15,18 @@
 // `image-rendering:pixelated` 不会露馅，也不会糊。 画布本身**透明**：液晶的绿底和扫描线
 // 在它下面，只有画了东西的像素才有墨。
 //
-// 一帧就是「清空 + 重画」。 整块画布只有几百个逻辑像素宽、`GAME.h` 高（59 × 104 ≈ 6k），
-// 比 dirty-rect 的记账便宜；而它**只在跑的时候**发生，ready/over 时一帧都不画。
+// 一帧就是「清空 + 重画」。 整块画布只有几百个逻辑像素宽、`GAME.h` 高（75 × 120 ≈ 9k），
+// 比 dirty-rect 的记账便宜；ready 的原地跑用慢拍，run 每帧画，over 时才一帧都不画。
 //
 // 主角**不是**这里画的像素：她来自皮肤自己的动作库（`game/hero.ts` 挑帧、量盒子），
-// 这里只负责把她按 `LCD_ZOOM` 贴到 `state.y` 上。 仙人掌、云、地面、分数还是
-// `game/art.ts` 的 ASCII 行 —— 那些是这局游戏的布景，不是她。
+// 这里只负责把她按 `LCD_ZOOM` 贴到 `state.y` 上。 仙人掌、星星、地面、分数还是
+// `game/art.ts` 的 ASCII 行 —— 那些是这局游戏的布景，不是她。（云已经是 DOM 天空层。）
 
 import { addTicker } from './clock.ts';
 import { spriteBitmap } from './bitmap.ts';
 import type { Waker } from '../player/scheduler.ts';
-import {
-  CACTUS_SMALL,
-  CACTUS_TALL,
-  CACTUS_WIDE,
-  CLOUD,
-  DIGITS,
-  DIGIT_GAP,
-  DIGIT_W,
-  SOFT_ALPHA,
-} from '../game/art.ts';
+import { CACTUS_ART, DIGITS, DIGIT_GAP, DIGIT_W, STAR_ART, STAR_SIZE } from '../game/art.ts';
+import type { CactusKind } from '../game/art.ts';
 import { heroFor } from '../game/hero.ts';
 import type { Hero, HeroPose } from '../game/hero.ts';
 import { LCD_ZOOM } from '../skin/geometry.ts';
@@ -113,15 +105,19 @@ function toRuns(rows: readonly string[], ch: string): Run[] {
   return out;
 }
 
-const RUNS = {
-  small: toRuns(CACTUS_SMALL, '#'),
-  tall: toRuns(CACTUS_TALL, '#'),
-  wide: toRuns(CACTUS_WIDE, '#'),
-  cloud: toRuns(CLOUD, '+'),
-  digits: Object.fromEntries(
-    Object.keys(DIGITS).map((key) => [key, toRuns(DIGITS[key], '#')]),
-  ) as Record<string, Run[]>,
-};
+/** 每一类仙人掌的**每一种剪影**各自的横向连续段。 引擎只给 `kind` + `variant`，
+ *  这里按下标取 —— 于是"同一类障碍长得不一样"不需要引擎知道任何一张图。 */
+const CACTUS_RUNS: Record<CactusKind, Run[][]> = Object.fromEntries(
+  (Object.keys(CACTUS_ART) as CactusKind[]).map((kind) => [
+    kind,
+    CACTUS_ART[kind].map((rows) => toRuns(rows, '#')),
+  ]),
+) as Record<CactusKind, Run[][]>;
+
+const DIGIT_RUNS: Record<string, Run[]> = Object.fromEntries(
+  Object.keys(DIGITS).map((key) => [key, toRuns(DIGITS[key], '#')]),
+);
+const STAR_RUNS: Run[] = toRuns(STAR_ART, '#');
 
 function paint(ctx: CanvasRenderingContext2D, runs: Run[], ox: number, oy: number, alpha: number): void {
   ctx.globalAlpha = alpha;
@@ -132,7 +128,7 @@ function paint(ctx: CanvasRenderingContext2D, runs: Run[], ox: number, oy: numbe
   ctx.globalAlpha = 1;
 }
 
-/** 分数：靠右画，五位封顶。 3×5 的数字，字距 1 px。 */
+/** 分数：靠右画，五位封顶。 5×7 的数字，字距 1 px。 */
 function paintScore(ctx: CanvasRenderingContext2D, score: number, width: number): void {
   // 五位补零，和真机那局一样：分数的位数不会随着跑远而让数字左右横跳。
   const text = String(Math.max(0, Math.min(GAME.bestMax, Math.floor(score)))).padStart(5, '0');
@@ -143,7 +139,7 @@ function paintScore(ctx: CanvasRenderingContext2D, score: number, width: number)
   const y = 2;
   ctx.fillStyle = INK;
   for (let i = 0; i < text.length; i++) {
-    const runs = RUNS.digits[text[i]];
+    const runs = DIGIT_RUNS[text[i]];
     if (runs) paint(ctx, runs, x, y, 1);
     x += advance;
   }
@@ -155,6 +151,15 @@ function paintGround(ctx: CanvasRenderingContext2D, width: number): void {
   for (let x = 0; x < width; x += 4) {
     ctx.fillRect(x, GAME.floor, Math.min(2, width - x), 1);
   }
+}
+
+/** 连击：左上角一颗小星 + 当前连击数；没连上（0）就不画。 它和右上角的分数同高，
+ *  不占角色地面那一条，也不和开局提示同时出现（提示只在 ready 页）。 */
+function paintStreak(ctx: CanvasRenderingContext2D, streak: number): void {
+  if (streak <= 0) return;
+  paint(ctx, STAR_RUNS, 3, 3, 1);
+  const runs = DIGIT_RUNS[String(Math.min(GAME.starComboMax, Math.floor(streak)))];
+  if (runs) paint(ctx, runs, 3 + STAR_SIZE.w + 1, 2, 1);
 }
 
 // ── 主角 ──
@@ -280,6 +285,10 @@ export function startGame(opts: GameOptions): GameHandle {
   let reported: GamePhase | null = null;
   /** 画布当前的逻辑宽度，和 state.w 一起维护（两者不一致就重设 backing store）。 */
   let width = state.w;
+  /** ready 页的**视觉**跑程：只拿来挑跑姿帧，不推进障碍/分数。 */
+  let readyTravel = 0;
+  /** 从 ready 按下开局时接着原来的跑姿相位走，让脚步不因为开局而跳一下。 */
+  let runPoseOffset = 0;
 
   function measureWidth(): number {
     const container = opts.container;
@@ -314,39 +323,45 @@ export function startGame(opts: GameOptions): GameHandle {
     ctx.clearRect(0, 0, width, GAME.h);
     ctx.fillStyle = INK;
 
-    for (const cloud of state.clouds) {
-      paint(ctx, RUNS.cloud, Math.round(cloud.x), Math.round(cloud.y), SOFT_ALPHA / 255);
-    }
-
     paintGround(ctx, width);
 
+    for (const star of state.stars) {
+      paint(ctx, STAR_RUNS, Math.round(star.x), star.y, 1);
+    }
+
     for (const obstacle of state.obstacles) {
-      const runs = obstacle.kind === 'tall'
-        ? RUNS.tall
-        : obstacle.kind === 'wide'
-          ? RUNS.wide
-          : RUNS.small;
-      paint(ctx, runs, Math.round(obstacle.x), GAME.floor - obstacle.h, 1);
+      const variants = CACTUS_RUNS[obstacle.kind];
+      const runs = variants && variants[obstacle.variant];
+      if (runs) paint(ctx, runs, Math.round(obstacle.x), GAME.floor - obstacle.h, 1);
     }
 
     if (hero) {
+      const stride = state.phase === 'ready' ? readyTravel : state.distance + runPoseOffset;
       const pose = state.phase === 'over'
         ? hero.dead
         : !state.onGround
           ? hero.jump
-          : hero.run[Math.floor(state.distance / STRIDE_PX) % hero.run.length];
+          : hero.run[Math.floor(stride / STRIDE_PX) % hero.run.length];
       paintHero(ctx, hero, palette, pose, state.y);
     }
 
     // 分数只在**跑着的时候**画。 开局那一屏上它一定是 00000（没什么可说的），撞死之后
     // 屏上的提示已经把这一局和最高分都说了 —— 三样东西挤在同一块屏上只会互相压字。
     if (state.phase === 'run') paintScore(ctx, state.score, width);
+    if (state.phase === 'run') paintStreak(ctx, state.streak);
   }
 
   function tick(now: number): number {
     // 时间断层（刚被暂停、刚开局、标签页刚从后台回来）：重锚到"上一帧"，不补跑。
     // engine 自己还有 maxStepMs 的钳制，这里是驱动层更干脆的一刀：**不补**。
     if (now - state.at > GAP_MS) state.at = now - GAME.frameMs;
+
+    // 还在等开局，她的腿也不停：用和 run 同一个 STRIDE_PX 累计视觉里程，
+    // 但只改画哪一帧，不碰 state.distance / 障碍 / 分数。 到 `press()` 开局时
+    // 把这份相位交棒给 `runPoseOffset`，脚步接得上。
+    if (state.phase === 'ready') {
+      readyTravel += (state.speed * Math.max(0, now - state.at)) / 1000;
+    }
 
     stepGame(state, now, result);
     if (result.died && state.best > best) {
@@ -389,7 +404,9 @@ export function startGame(opts: GameOptions): GameHandle {
       // 冷却：刚撞死那一下的按键不该把新一局也点掉（同一下按键会同时到达 keydown 和
       // click，没有这道闸门就是"一松手就又撞死一次"）。
       if (!canRestart(state, now)) return;
+      const fromReady = state.phase === 'ready';
       startRun(state, now);
+      runPoseOffset = fromReady ? readyTravel : 0;
       // 刚开局/刚重开：把时刻锚到"上一帧"，第一帧的 dt 才是 16ms 而不是"弹窗开着
       // 的那几分钟"。 **只有这一条路重锚** —— 跳跃也重锚的话，每跳一次就吞掉一点里程。
       state.at = now - GAME.frameMs;

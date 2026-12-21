@@ -8,6 +8,7 @@
 // to an untinted pill instead of breaking the render.
 
 import { GAME } from '../game/engine.ts';
+import { SKY_ORB_MS } from '../game/sky.ts';
 
 // ── 弹窗的几何 ──
 //
@@ -38,11 +39,22 @@ export const POPUP_METRICS = {
   keyBorder: 0.5,
   keyLetterLine: 11,
   keyLabelLine: 13,
-  /** 字幕框宽 —— 面板的**宽度**就是它撑出来的（它是面板里最宽的东西）。 */
-  lineW: 104,
+  /** 字幕框宽 —— 面板的**宽度**就是它撑出来的（它是面板里最宽的东西）。
+   *
+   *  120 不是随手挑的：舞台长到 `GAME.h` 75 之后，面板的高度算出来是 147，而正方形
+   *  要求宽度也是 147 —— 反过来减掉液晶和面板的左右内边距、两条边框，字幕框就得是
+   *  120。 换句话说这个数是**被高度解出来的**，不是被文案长度定的：改 `GAME.h` 之后
+   *  跑一遍 `popupSize()`，它会把新的答案告诉你（`test/game.test.ts` 是那道门）。 */
+  lineW: 120,
   /** 舞台高 = 那局游戏的逻辑高度（单一来源：`GAME.h`）。 */
   stageH: GAME.h,
 } as const;
+
+/** 液晶**整块屏**的高度：上下内边距 + 舞台 + 缝 + 字幕行。
+ *  云影要在「太阳/月亮被云挡住的格子」里画回同一块屏底色 —— 那条渐变是按整块屏
+ *  的高度铺的，所以云影的 `background-size` 也得用这个数（见天空那段）。 */
+const SCREEN_H = 2 * POPUP_METRICS.screenPadY + POPUP_METRICS.stageH
+  + POPUP_METRICS.screenGap + POPUP_METRICS.captionLine;
 
 /** 弹窗的边框盒尺寸（CSS px）。 纯算术，没有 DOM —— 所以测试能直接验。
  *
@@ -55,9 +67,8 @@ export const POPUP_METRICS = {
 export function popupSize(): { w: number; h: number } {
   const m = POPUP_METRICS;
   const w = m.lineW + 2 * m.screenPadX + 2 * m.padSide + 2 * m.border;
-  const screenH = 2 * m.screenPadY + m.stageH + m.screenGap + m.captionLine;
   const keyH = 2 * m.keyPadY + 2 * m.keyBorder + m.keyLetterLine + m.keyLabelLine;
-  const h = 2 * m.border + m.padTop + screenH + m.gap + keyH + m.padBottom;
+  const h = 2 * m.border + m.padTop + SCREEN_H + m.gap + keyH + m.padBottom;
   return { w, h };
 }
 
@@ -69,6 +80,9 @@ export function popupSize(): { w: number; h: number } {
 export const POPUP_LINE_W = `min(${POPUP_METRICS.lineW}px,50vw)`;
 
 const M = POPUP_METRICS;
+
+/** 液晶屏的底色（扫描线 + 纵向绿渐变）—— 屏和「云影」共用这一串，不许各写一份。 */
+const SCREEN_BG = 'var(--status-pet-scan),linear-gradient(#adc06d,#93a758)';
 
 export const THEME = [
   '.status-pet-pill{box-sizing:border-box;border-radius:999px;border:none;background:transparent;color:var(--dsw-alias-label-tertiary);display:inline-flex;align-items:center;justify-content:center;padding:1px 7px;cursor:pointer;line-height:0;flex:none;transition:background .15s ease;}',
@@ -116,22 +130,24 @@ export const THEME = [
   // 宠物（LCD_ZOOM，32 CSS px 的画）；腾出来的地方放信息页、游戏页和按键。
   // 面板锚在宠物上，一胀一缩就得重新量位置，所以屏里所有覆盖层都画在**固定高度**
   // 的舞台里，翻页不会让液晶长高。
-  '.status-pet-popup{position:fixed;z-index:70;box-sizing:border-box;cursor:pointer;user-select:none;background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);border:' + M.border + 'px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);box-shadow:var(--dsw-elevation-panel);padding:' + M.padTop + 'px ' + M.padSide + 'px ' + M.padBottom + 'px;display:flex;flex-direction:column;align-items:center;gap:' + M.gap + 'px;}',
+  // 面板是这台小机器的外壳：宿主令牌（亮/暗都对）打底，再压一层液晶绿的微光 —— 壳和
+  // 屏是同一件东西，不是一块灰底上贴了一块绿。 只染 16%，两种主题都不会被它压倒。
+  '.status-pet-popup{position:fixed;z-index:70;box-sizing:border-box;cursor:pointer;user-select:none;background-color:var(--dsw-specific-menu);background-image:linear-gradient(180deg,color-mix(in srgb,#adc06d 16%,transparent),transparent 46%);backdrop-filter:var(--dsw-menu-backdrop-filter);border:' + M.border + 'px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);box-shadow:var(--dsw-elevation-panel);padding:' + M.padTop + 'px ' + M.padSide + 'px ' + M.padBottom + 'px;display:flex;flex-direction:column;align-items:center;gap:' + M.gap + 'px;}',
   '.status-pet-tama{display:flex;flex-direction:column;gap:' + M.gap + 'px;align-items:center;min-width:0;}',
   // 液晶：绿底 + 内阴影（一块玻璃）。 颜色写死是有意的 —— 它是一块**屏**，不是宿主的
   // 设计令牌；深色主题里这块绿反而成了辨识度。
-  '.status-pet-tama-screen{box-sizing:border-box;display:flex;flex-direction:column;gap:' + M.screenGap + 'px;padding:' + M.screenPadY + 'px ' + M.screenPadX + 'px;border-radius:7px;background-image:var(--status-pet-scan),linear-gradient(#adc06d,#93a758);box-shadow:inset 0 0 0 1px rgba(47,58,24,.45),inset 0 3px 6px rgba(47,58,24,.25),0 1px 0 rgba(255,255,255,.35);--status-pet-scan:repeating-linear-gradient(0deg,rgba(255,255,255,.055) 0 1px,transparent 1px 2px);}',
+  '.status-pet-tama-screen{box-sizing:border-box;display:flex;flex-direction:column;gap:' + M.screenGap + 'px;padding:' + M.screenPadY + 'px ' + M.screenPadX + 'px;border-radius:7px;background-image:' + SCREEN_BG + ';box-shadow:inset 0 0 0 1px rgba(47,58,24,.45),inset 0 3px 6px rgba(47,58,24,.25),0 1px 0 rgba(255,255,255,.35);--status-pet-scan:repeating-linear-gradient(0deg,rgba(255,255,255,.055) 0 1px,transparent 1px 2px);}',
   // 舞台：固定高度，宠物站在底下的地面上。 信息页/游戏页/爱心都是它的绝对定位覆盖层。
   // 高度是 `GAME.h` —— 那局游戏的逻辑高度**就是**这块舞台的 CSS 高度（画布一个逻辑
   // 像素落一个 CSS px），所以两边共用一个数：舞台长高 = 场地长高，游戏画布不会露馅。
   // 它同时是面板高度里最大的一块（见 POPUP_LINE_W 那段：宽高两个数配对成正方形）。
-  '.status-pet-tama-stage{position:relative;display:flex;align-items:flex-end;justify-content:center;height:' + GAME.h + 'px;overflow:hidden;}',
+  '.status-pet-tama-stage{position:relative;display:flex;align-items:flex-end;justify-content:center;height:' + GAME.h + 'px;overflow:hidden;isolation:isolate;}',
   // 地面：2px 的点线，像真机屏幕里那条基线。 canvas 抬 3px 站在它上面。
-  '.status-pet-tama-stage::after{content:"";position:absolute;left:8%;right:8%;bottom:2px;height:2px;background-image:linear-gradient(to right,rgba(60,74,28,.5) 0 2px,transparent 2px 4px);background-size:4px 100%;background-repeat:repeat-x;}',
+  '.status-pet-tama-stage::after{content:"";position:absolute;left:8%;right:8%;bottom:2px;z-index:3;height:2px;background-image:linear-gradient(to right,rgba(60,74,28,.5) 0 2px,transparent 2px 4px);background-size:4px 100%;background-repeat:repeat-x;}',
   // 宠物站在地面上：全身脸的底边本来就有 16px 的余量（1:4 之后是 4px），地面又在
   // bottom:2px，所以往上提 3px 正好让脚踩在线上 —— 提掉的是**空的余量**，不是像素；
   // 舞台已经 `overflow:hidden`，多出来的那 1px 也不会露到字幕行上。
-  '.status-pet-tama-petwrap{display:flex;align-items:flex-end;justify-content:center;}',
+  '.status-pet-tama-petwrap{position:relative;z-index:1;display:flex;align-items:flex-end;justify-content:center;}',
   // 走路那一层：宠物真正的**位置**在它身上 —— `transform` 由 platform/roam.ts 每帧
   // 独占（画布自己的 width/height 归 surface，互不打架）。 `will-change:transform`
   // 让它待在合成层里：位移只挪一层已经画好的像素，主线程不用重绘。
@@ -144,6 +160,37 @@ export const THEME = [
   '.status-pet-tama-stage.info::after{display:none;}',
   // 信息页翻开时把宠物藏起来（仍然占位，舞台高度不变）。
   '.status-pet-tama-petwrap.hidden{visibility:hidden;}',
+  // ── 天空 ──
+  //
+  // 舞台里**一直**有一层布景：太阳/月亮、两道山脊、云（`view/dock/sky.ts`）。 素材是
+  // `game/art.ts` 的像素行，和游戏画布上那批云是同一批字。 位移只碰 `transform`、
+  // 呼吸只碰 `opacity` —— 两样都在合成器上，主线程每一帧都是零。 弹出即挂载、关闭即
+  // 卸载（整个弹窗都没了），所以它不会在后台占着什么。
+  //
+  // 扫描线压在布景之上（`::after`）：屏的质感不能因为底下多画了几朵云就没了。
+  // 相位不靠后台计时：关掉弹窗整层就卸载了，锚点见 view/dock/sky-clock.ts。
+  '.status-pet-tama-sky{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none;transition:opacity 200ms ease;}',
+  '.status-pet-tama-sky::after{content:"";position:absolute;inset:0;background-image:var(--status-pet-scan);}',
+  // 信息页：字要读得清，天退到很淡的一层（还留着一点纵深，不是一块死绿）。
+  // **只在信息页** —— 游戏页也带着 `.info`（`away` 那个 class 一视同仁），但游戏页的
+  // 天必须和宠物页一模一样：同一层、同一份动画，翻页不重置任何东西。 所以这里
+  // `:not(.game)` 把游戏页摘出去，游戏页什么规则都不加。
+  '.status-pet-tama-stage.info:not(.game) .status-pet-tama-sky{opacity:.14;}',
+  '.status-pet-sky-orb{position:absolute;background-repeat:no-repeat;background-size:100% 100%;image-rendering:pixelated;animation:statusPetSkyGlow ' + SKY_ORB_MS + 'ms ease-in-out infinite;}',
+  '@keyframes statusPetSkyGlow{0%,100%{opacity:.6}50%{opacity:1}}',
+  // 山脊：整块图横着铺满（`width = 舞台宽 + 一块的宽`），平移动一**整块**就无缝。
+  '.status-pet-sky-hill{position:absolute;left:0;background-repeat:repeat-x;background-position:0 100%;image-rendering:pixelated;animation:statusPetSkyDrift linear infinite;}',
+  '@keyframes statusPetSkyDrift{from{transform:translateX(0)}to{transform:translateX(calc(-1 * var(--status-pet-sky-tile,0px)))}}',
+  // 云：从右边进、左边出，起点终点的 px 写在 `--status-pet-sky-from/to` 里（见 view）。
+  '.status-pet-sky-cloud{position:absolute;background-repeat:no-repeat;background-size:100% 100%;image-rendering:pixelated;animation:statusPetSkyFly linear infinite;}',
+  // 云影：一块和整块液晶**同底色、同 y 坐标**的「天空补丁」，外面套一层云的实心
+  // 剪影当 mask（`silhouetteUrl`，由 view 内联）。 它盖在太阳/月亮上，等于让那一格
+  // 又露出干净的天空，云自己的半透明墨再画上去 —— 看起来就是云真的挡住了它。
+  // 不用 mix-blend-mode：CSS 的 mix-blend-mode 根本没有 destination-out 这个值；
+  // 也不能拿那张 0.431 alpha 的墨当 mask，它只挡得住四成。 渐变按整块屏的
+  // SCREEN_H 铺，再用 `background-position` 对齐云所在的 y（view 里算）。
+  '.status-pet-sky-cloud-veil{position:absolute;background-repeat:no-repeat;background-image:' + SCREEN_BG + ';background-size:100% ' + SCREEN_H + 'px;image-rendering:pixelated;mask-repeat:no-repeat;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;-webkit-mask-size:100% 100%;animation:statusPetSkyFly linear infinite;}',
+  '@keyframes statusPetSkyFly{from{transform:translateX(var(--status-pet-sky-from,0px))}to{transform:translateX(var(--status-pet-sky-to,0px))}}',
   // 游戏页：整块舞台交给一块 canvas（逻辑尺寸 = 舞台的 CSS 尺寸，backing store 是它的
   // 4 倍整数倍）。 画布自己**透明** —— 液晶的绿底和扫描线在它下面，只有画了东西的像素
   // 才有墨，所以游戏画面和这块屏是同一块屏，不是贴上去的一张图。
@@ -204,7 +251,7 @@ export const THEME = [
   '.status-pet-pill{position:relative;isolation:isolate;}',
   '.status-pet-pill.attention::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 24%, transparent);animation:statusPetPulse 1.6s ease-in-out infinite;}',
   '.status-pet-pill.error{background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent);}',
-  '@media (prefers-reduced-motion: reduce){.status-pet-pill.attention::before{animation:none;opacity:1;}.status-pet-line-run.scrolling{animation:none;max-width:100%;overflow:hidden;}.status-pet-tama-hearts i{animation:none;}}',
+  '@media (prefers-reduced-motion: reduce){.status-pet-pill.attention::before{animation:none;opacity:1;}.status-pet-line-run.scrolling{animation:none;max-width:100%;overflow:hidden;}.status-pet-tama-hearts i{animation:none;}.status-pet-tama-sky *{animation:none!important;}}',
   '.status-pet-section{flex-direction:column;width:100%;display:flex;}',
   '.status-pet-preview-button{border:none;background:transparent;cursor:pointer;line-height:0;border-radius:var(--dsw-radius-md);padding:8px;font-family:inherit;}',
   '.status-pet-preview-button:hover{background:var(--dsw-alias-interactive-bg-hover);}',
