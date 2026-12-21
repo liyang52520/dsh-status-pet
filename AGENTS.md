@@ -31,7 +31,7 @@ skin's own actions each state plays**.
 | Layer | Where | What lives here | Rendering |
 |---|---|---|---|
 | Resident | dock, far left | the pet itself — animation only, no line | the whole character — ONE 128 px drawing on a 160×160 backing, at `RESIDENT_ZOOM = 1/8` → **20 CSS px of box**, exactly the box the old 32 px avatar crop filled, so the status bar never changes size.  Inside that box it shows only the middle `RESIDENT_CROP = 3/5` of the canvas (a 33.33 px canvas clipped by a 20 px window, `overflow:hidden`) — **19.4 rather than 11.6 CSS px of character**.  `smooth`, not `pixelated`: 1:4.8 is a resample (surface.ts's `canvasAttrs`) |
-| Peek | the click popup — her little machine | the LCD: the whole character on a ground line, **the speech line** (the only place it is displayed), the info page, **the game page**, and three keys | the same ONE 128 px drawing on a 160×160 backing, at `LCD_ZOOM` → **32 CSS px of art**; the game page draws its own 120×44 canvas — the player is HER, cropped from this same library (`game/hero.ts`) |
+| Peek | the click popup — her little machine | the LCD: the whole character on a ground line, **the speech line** (the only place it is displayed), the info page, **the game page**, and three keys | the same ONE 128 px drawing on a 160×160 backing, at `LCD_ZOOM` → **32 CSS px of art**; the game page draws its own canvas, the stage's own size (`GAME.h` tall, measured wide) — the player is HER, cropped from this same library (`game/hero.ts`) |
 | Workshop | Settings → Status Pet | skin cards, ONE axis **状态** / **动作** (the two display settings are gone — see below) | 动作 board at 1:1; every library row a PLAYING thumbnail at `LIVE_ZOOM` |
 
 ---
@@ -136,7 +136,7 @@ src/
                        冻结在原地）。 它的到期时间就是走路的**节奏**本身：腿在动时
                        贴帧（16ms），站着时精确睡到这段休息结束 —— 她站着不动的时间
                        是**零**唤醒，`hold` 翻转由 `RoamHandle.wake()` 立刻通知
-    game.ts            那局游戏的驱动：共享时钟上的 ticker + 一块 120×44 的画布
+    game.ts            那局游戏的驱动：共享时钟上的 ticker + 一块和舞台等大的画布
                        （backing store ×4，透明底，整数像素）。 主角从 `game/hero.ts`
                        来，**水平镜像**成朝右跑；一颗键 press() 管开局/跳/重开；只有
                        run 阶段贴帧，其余时候 `Infinity` 睡到下一次按键；断层不补跑
@@ -284,7 +284,7 @@ LCD, three keys, and pages you can flip.
       │ 正在改文件…            │        ← props.status — the TRUTH
       │ 在演：写代码           │        ← the action the dock says is playing
       ├ 游戏页（C）───────────┤
-      │  👧 ▁▁▁▁▁▁▁ 🌵   0042 │        ← a real runner (she is the player), 120×44 px
+      │  👧 ▁▁▁▁▁▁▁ 🌵   0042 │        ← a real runner (she is the player), stage-sized
       └──────────────────────┘
       那句台词（固定宽度，长句在框里滚）
 [ A 抚摸 ]   [ B 状态 ]   [ C 游戏 ]
@@ -317,7 +317,8 @@ ramps so "land, then jump again" stays possible, and **a jump that leaves the gr
 actually clear every obstacle at every speed** — the second one was negative in the shipped
 build (see §Testing).  The high score (`view/dock/record.ts`) survives a reload.
 
-The page keeps the panel's size: the canvas is the **stage's own 120 × 44 CSS px**, so one
+The page keeps the panel's size: the canvas is the **stage's own CSS box** (`GAME.h` tall,
+`POPUP_LINE_W` wide), so one
 logical pixel is one screen pixel (backing store ×4, `image-rendering: pixelated`), and the
 canvas is **transparent** — the LCD's green and its scanlines show through, so the game
 reads as the same screen rather than a picture pasted on it.  The pet is hidden with
@@ -359,11 +360,18 @@ line stayed scenery.  Now she crosses it:
   saying `sleep`) and *what to play* — while `walking`, the LCD plays the walk action from her
   own library and stops following the dock, handed back the tick her legs stop.
 
-**Geometry.**  The SCREEN *is* the fixed-width line box plus a 5 px bevel, and the keys stretch
-to it — so `POPUP_LINE_W` is the single number that decides how wide the anchored panel is.
+**Geometry — the panel is a SQUARE.**  It is a device, and a device whose screen is wider than
+it is tall reads as squashed; the target is **≈ 1:1** (currently **131 × 131**).  Neither side
+is written down: the width is the caption box (`POPUP_LINE_W`, 104 px) plus the screen's and the
+panel's side padding and the border, and the height is the stage plus the caption row plus the
+keys, i.e. it *grows out of* `GAME.h`.  Both live in `POPUP_METRICS` in `platform/theme.ts`,
+the CSS is assembled from those numbers, and `popupSize()` re-runs the same arithmetic so
+`test/game.test.ts` can assert `w === h` — a comment saying "keep these paired" is not a gate.
 Every overlay (info page, game, hearts) sits in a **fixed-height stage**, because the panel is
-anchored and a page flip must not resize it.  The caption row is 11 px and the panel is a fixed
-column, so 5 px off one row is 5 px off the panel — re-measure by hand after touching it.
+anchored and a page flip must not resize it.  The stage height **is** the game's logical height
+(`GAME.h`, single source: the CSS reads it), so the game canvas and the stage can never
+disagree; `GAME.floor` follows it at `h − 3` (the ground line's own 3 px).  Changing either
+number changes the panel's shape, so re-run the suite rather than eyeballing it.
 
 **The LCD's colours are hard-coded on purpose** — it is a screen, not host chrome, and that
 green is the recognisable thing in a dark theme.  Its scanlines (and the ground line) are the
@@ -629,7 +637,8 @@ talk out — every beat that lands still says a line; there is no silent beat.
 The toy's own knobs are deliberately NOT here: `ROAM` in `behavior/roam.ts` (`speed` 15 px/s,
 `edgePx`, `minTravelPx`, `minSpanPx`, the wake/rest windows, `walkSlack`, `maxStepMs`): how
 much she wanders is the toy's own business.  The numbers are small on purpose — she walks
-across ~70 px of LCD, so 15 px/s is one body-width every ~2 s, a stroll rather than a dash,
+across ~60 px of LCD (the stage's width minus her own 32 px), so 15 px/s is one body-width
+every ~2 s, a stroll rather than a dash,
 and `restMs` (3.5–9.5 s) is deliberately longer than a walk (~2–4 s): she is a pet standing
 on a screen, not a screensaver.
 
@@ -641,7 +650,7 @@ BOTH invariants from these numbers, so shrinking `gapBase`, raising `speedMax` o
 `jumpV` without touching the rest turns the suite red, which is the point.  Two of its values
 are not knobs at all but **consequences of the stage**: `playerW/playerH` must equal what
 `heroFor()` measures (the test reconciles them within 1 px), and `jumpHeight()` may not exceed
-`floor − playerH`, because 44 px of stage is the ceiling and a taller jump would clip her head.
+`floor − playerH`, because the stage height is the ceiling and a taller jump would clip her head.
 
 ---
 
@@ -693,7 +702,7 @@ never writes into `src/`, and any optimisation landing in `src/` shows up in the
 
 ## Testing
 
-`pnpm test` runs the whole gate — nineteen files, 224 tests, all green in ~1 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
+`pnpm test` runs the whole gate — nineteen files, 225 tests, all green in ~1 s; plain `node --test` with type stripping, no browser, no test framework, no extra dependency:
 
 ```bash
 pnpm typecheck   # tsc --noEmit (src AND test)
@@ -793,7 +802,7 @@ pnpm build       # then refresh the DSH web GUI
    and she jumps **over** a cactus rather than into it; a crash plays the crash pose and the
    screen shows the score and the best.  Press again and it restarts; the best survives a
    reload.  The **panel does not change size** on the flip (the game canvas is the stage's own
-   120 × 44), the LCD's green and scanlines still show through, and the pixels are crisp.
+   box, `GAME.h` tall), the LCD's green and scanlines still show through, and the pixels are crisp.
    Leave the page and come back: a fresh run, not a resumed one.  While the page is open,
    typing in the composer must NOT make her jump — the jump keys are only swallowed when focus
    is not in a text field.

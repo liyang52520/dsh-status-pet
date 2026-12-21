@@ -378,7 +378,25 @@ test('主角：屏上那 21 × 25 就是 GAME 的碰撞盒（美术换了盒子�
     `屏上高 ${size.h.toFixed(2)}px vs GAME.playerH ${GAME.playerH}`,
   );
   // 她站在地上时脚底就是 floor，头顶不出画布。
-  assert.ok(GAME.floor - GAME.playerH >= 0, '盒子装得进 44 px 的舞台');
+  assert.ok(GAME.floor - GAME.playerH >= 0, `盒子装得进 ${GAME.h} px 的舞台`);
+});
+
+test('弹窗：面板是正方形的，而且高度就是舞台高度长出来的', async () => {
+  const { popupSize, POPUP_METRICS } = await import('../src/platform/theme.ts');
+  const { w, h } = popupSize();
+
+  // 这条是**用户的诉求本身**：屏幕面板约等于 1:1。 它不是一个可以"看着差不多"的
+  // 数字 —— 撤掉仪表行之后面板矮了一截，只有把它算出来才守得住。
+  assert.equal(w, h, `面板 ${w} × ${h} 不是正方形`);
+  assert.ok(w >= 120 && w <= 160, `面板宽 ${w}px 要在「一块掌机」的量级`);
+
+  // 舞台高度只有一个来源：CSS 里写的就是 `GAME.h`，游戏的逻辑高度就是它。 两边各写
+  // 一遍的话，改面板比例时游戏画布会露出舞台底下的绿，或者被裁掉一截。
+  assert.equal(POPUP_METRICS.stageH, GAME.h, '舞台高度 = 游戏的逻辑高度');
+
+  // 宽度是字幕框撑出来的：少算一圈内边距就会和 `POPUP_LINE_W` 对不上。
+  const m = POPUP_METRICS;
+  assert.equal(w, m.lineW + 2 * m.screenPadX + 2 * m.padSide + 2 * m.border);
 });
 
 test('主角：每个姿势都从她自己的动作库里来，而且都是真的像素', async () => {
@@ -433,7 +451,7 @@ test('主角：每个姿势的脚底都落在地面线上，跳跃最高点头�
     assert.ok(top >= 0, `${key}：站在地上时头顶在画布内`);
   }
 
-  // 跳到最高点时，她整个人还在画布里 —— 场地只有 44 px，这是硬约束。
+  // 跳到最高点时，她整个人还在画布里 —— 场地只有 `GAME.h`，这是硬约束。
   const apex = ground - jumpHeight();
   const pose = hero.jump;
   const top = Math.round(apex + (pose.sy - hero.boxTop) * LCD_ZOOM);

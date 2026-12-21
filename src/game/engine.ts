@@ -5,9 +5,9 @@
 // 「同一个种子跑出同一串障碍」这些事情可以直接喂给测试（test/game.test.ts），
 // 而不需要一个浏览器。
 //
-// 坐标系是**逻辑像素**：高度固定 44（和液晶里那块舞台的 CSS 高度一致），宽度由调用
-// 方量出来（桌面端正好 120）。 于是屏幕上的一个 CSS px 就是一个逻辑像素，不需要缩放，
-// `image-rendering: pixelated` 也不会露馅。 地面在 `floor = 41` 那一行，恐龙站在上面。
+// 坐标系是**逻辑像素**：高度固定（`GAME.h`，就是液晶里那块舞台的 CSS 高度），宽度由
+// 调用方量出来。 于是屏幕上的一个 CSS px 就是一个逻辑像素，不需要缩放，
+// `image-rendering: pixelated` 也不会露馅。 地面在 `floor` 那一行，她站在上面。
 //
 // 只有一颗按钮：跳。 障碍是仙人掌（矮 / 高 / 双株），速度随分数上涨但有上限；
 // 两个障碍之间的间距随速度变宽，保证「落地之后还来得及再跳一次」—— 这一条是
@@ -26,12 +26,22 @@
 
 /** 游戏的旋钮。 和 ROAM 一样是玩具自己的事，不进 behavior/tuning.ts。 */
 export const GAME = {
-  /** 默认逻辑宽度（= 液晶里那块舞台的 CSS px）。 实际宽度由驱动量出来后写进 state。 */
+  /** 还没量到舞台宽度时用的兜底宽度。 真实宽度由驱动量出来写进 state ——
+   *  舞台的 CSS 宽是 `POPUP_LINE_W`（一个 CSS 表达式，不是一个数），所以这里只能是
+   *  "一个说得过去的默认值"，不能假装和它对得上。 */
   w: 120,
-  /** 逻辑高度。 舞台就是 44 CSS px。 */
-  h: 44,
-  /** 地面点线所在的行；恐龙的脚底就是这一行。 */
-  floor: 41,
+  /** 逻辑高度 = 液晶舞台的 CSS 高度。 **单一来源**：theme.ts 的 `.status-pet-tama-stage`
+   *  直接读这个数写 CSS，两边写两遍就会在改面板比例时悄悄错开（游戏画布会露出舞台
+   *  底下的绿色，或者被裁掉一截）。
+   *
+   *  59 px 不是随手挑的：面板要做成 1:1（131 × 131），宽度由字幕框定，高度就只能
+   *  从舞台这里长出来 —— 1(边框) + 8(面板上内边距) + 4 + 59 + 3 + 11(字幕) + 4
+   *  + 5 + 29(键) + 7 = 131。 改它等于改面板形状，不是改游戏难度；`test/game.test.ts`
+   *  拿 CSS 里的那几个数把这条等式算一遍，改歪了会红。 */
+  h: 59,
+  /** 地面点线所在的行；她的脚底就是这一行。 离底边 3 px —— 那 3 px 是地面点线自己的
+   *  高度（`theme.ts` 的 `bottom:2px;height:2px`），地面线踩在她脚下而不是穿过脚。 */
+  floor: 56,
   /** 再窄就没法玩了：跳过障碍要有一段反应距离。 */
   minW: 64,
 
@@ -52,10 +62,10 @@ export const GAME = {
    *  仙人掌 10 px，盒底要抬到 8 px 以上才过得去；滞空越长，玩家按早按晚都还有救。
    *  改之前是 19 px / 0.45 s —— 更快更飘，而且配 13 px 的仙人掌时窗口是负的。
    *
-   *  为什么不是更高：她的盒子 25 px，地面在 41 行，抬 15 px 之后头顶只剩 1 px。
-   *  再高就出画布了 —— 这一局的天花板是**场地高度**，不是想象力。
+   *  为什么不是更高：她的盒子 25 px，地面在 56 行，抬 15 px 之后头顶还剩 16 px 的
+   *  天空。 再高就贴到画布上沿了 —— 这一局的天花板是**场地高度**，不是想象力。
    *
-   *  为什么这么"飘"（0.70 s 滞空对一个 44 px 的场地是长的）：容差 = 滞空 − 穿过去
+   *  为什么这么"飘"（0.70 s 滞空对一个这么矮的场地是长的）：容差 = 滞空 − 穿过去
    *  的时间，滞空直接就是玩家的反应时间。 用重力换滞空，跳起来的手感反而更松。 */
   gravity: 245,
   jumpV: 86,
@@ -114,6 +124,12 @@ export const OBSTACLE_SIZE: Record<ObstacleKind, { w: number; h: number }> = {
   tall: { w: 5, h: 10 },
   wide: { w: 11, h: 7 },
 };
+
+/** 云飘的那一条带子（上沿到上沿）：舞台**最上面 30%** 的天空。 写成比例是因为它
+ *  量的是"天空有多高"，而天空是跟着 `GAME.h` 长的 —— 写死 4..13 在 44 px 的舞台上是
+ *  顶部三成，到了 `GAME.h` 就全挤在最上面、底下空出一片。 上沿 4 给开局那两句提示
+ *  留位置（它压在天空最上面 ~12px，自带绿底垫片，压在云上不碍事）。 */
+const CLOUD_BAND: readonly [number, number] = [4, Math.round(GAME.h * 0.3)];
 
 /** 一朵云：纯装饰，不参与碰撞（和真机一样，云只是背景）。 */
 export interface Cloud {
@@ -275,8 +291,8 @@ function spawn(state: GameState): void {
 function resetClouds(state: GameState): void {
   state.clouds.length = 0;
   state.clouds.push(
-    { x: Math.round(state.w * 0.62), y: 6 },
-    { x: Math.round(state.w * 0.18), y: 11 },
+    { x: Math.round(state.w * 0.62), y: CLOUD_BAND[0] + 2 },
+    { x: Math.round(state.w * 0.18), y: CLOUD_BAND[1] - 2 },
   );
 }
 
@@ -414,7 +430,7 @@ export function stepGame(state: GameState, now: number, out?: StepResult): StepR
     cloud.x -= travel * 0.25;
     if (cloud.x < -10) {
       cloud.x = state.w + between(4, 30, state.random);
-      cloud.y = Math.round(between(4, 13, state.random));
+      cloud.y = Math.round(between(CLOUD_BAND[0], CLOUD_BAND[1], state.random));
     }
   }
 
