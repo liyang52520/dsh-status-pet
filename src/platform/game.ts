@@ -5,7 +5,8 @@
 //   1. **共用一帧**。 不新开 rAF，注册到 platform/clock.ts 那个共享 ticker 上；隐藏
 //      标签页一起停，弹窗关掉就整个摘掉。
 //   2. **该睡就睡**。 `run` 贴帧；`ready` 按 `readyFrameMs` 慢一拍地醒来，只为让
-//      她原地跑（不推进世界）；`over` 才返回 `Infinity` 等 `press()` / `wake()`。
+//      她原地跑（不推进世界）；`over` 先按死亡动画自己的 frameMs 醒来把"摔倒→趴地"
+//      演完，之后返回 `Infinity` 等 `press()` / `wake()`。
 //   3. **量一次宽度**。 舞台宽度只在挂载和容器真的改尺寸时量（ResizeObserver 有就用），
 //      每帧读 `clientWidth` 会强制同步排版。
 //
@@ -16,7 +17,7 @@
 // 在它下面，只有画了东西的像素才有墨。
 //
 // 一帧就是「清空 + 重画」。 整块画布只有几百个逻辑像素宽、`GAME.h` 高（75 × 120 ≈ 9k），
-// 比 dirty-rect 的记账便宜；ready 的原地跑用慢拍，run 每帧画，over 时才一帧都不画。
+// 比 dirty-rect 的记账便宜；ready 的原地跑用慢拍，run 每帧画，over 只把死亡动画演完就停笔。
 //
 // 主角**不是**这里画的像素：她来自皮肤自己的动作库（`game/hero.ts` 挑帧、量盒子），
 // 这里只负责把她按 `LCD_ZOOM` 贴到 `state.y` 上。 仙人掌、星星、地面、分数还是
@@ -35,6 +36,7 @@ import {
   GAME,
   canRestart,
   createGame,
+  groundTop,
   jump,
   nextWakeMs,
   resizeGame,
@@ -164,13 +166,14 @@ function paintStreak(ctx: CanvasRenderingContext2D, streak: number): void {
 
 // ── 主角 ──
 //
-// 她是**皮肤自己的像素**，不是 art.ts 里画的：`hero.ts` 从动作库里挑出跑/跳/摔三帧，
-// 量出内容包围盒，这里把那块按 LCD_ZOOM 贴到画布上。
+// 她是**皮肤自己的像素**，不是 art.ts 里画的：`hero.ts` 从动作库里挑出跑姿和死亡动画，
+// 量出内容包围盒，这里把那块按 LCD_ZOOM 贴到画布上。 起跳/滞空不换另一套跳姿，继续
+// 演奔跑动画（和落地、摔倒趴地接得上）。
 //
 // 三个坑，都在这儿处理：
 //
-//   1. **锚点**。 每帧的内容包围盒不一样高（跑 A 91 行、跳 100 行），直接按左上角贴
-//      会让她的脚上下抖。 所以对齐的是**脚底**：`boxBottom` 那一行落在盒子的底边上。
+//   1. **锚点**。 每帧的内容包围盒不一样高（跑 A 91 行、死亡动画趴姿 63 行），直接按
+//      左上角贴会让她的脚上下抖。 所以对齐的是**脚底**：`boxBottom` 那一行落在盒子的底边上。
 //   2. **只贴内容**。 裁掉 128 画布四周的空白 —— 不裁的话 128 px 按 1/4 缩是 32 px，
 //      而她只占 21 px，画上去会小得看不出是谁。
 //   3. **整数像素**。 `Math.round` 落点，`imageSmoothingEnabled = false` 已经由
@@ -250,6 +253,27 @@ function paintHero(
     0, 0, blit.dw, blit.dh,
   );
   ctx.restore();
+}
+
+/** 撞死之后第 `elapsedMs` 毫秒该画哪一帧：按动作自己的 frameMs 走，走完停在最后一张趴姿。 */
+function deathPoseAt(hero: Hero, elapsedMs: number): HeroPose {
+  const frames = hero.death;
+  if (frames.length <= 1 || !(hero.deathFrameMs > 0) || !Number.isFinite(elapsedMs)) {
+    return hero.dead;
+  }
+  const index = Math.min(frames.length - 1, Math.max(0, Math.floor(elapsedMs / hero.deathFrameMs)));
+  return frames[index];
+}
+
+/** 死亡动画还没播完时，下一次换帧要等多久（ms）；播完返回 Infinity（和引擎的 over 一样睡）。 */
+function deathWakeMs(hero: Hero | null, elapsedMs: number): number {
+  if (!hero || !(hero.deathMs > 0) || !(hero.deathFrameMs > 0)) return Infinity;
+  if (!Number.isFinite(elapsedMs) || elapsedMs >= hero.deathMs) return Infinity;
+  const elapsed = Math.max(0, elapsedMs);
+  const remaining = hero.deathMs - elapsed;
+  const nextFrameAt = (Math.floor(elapsed / hero.deathFrameMs) + 1) * hero.deathFrameMs;
+  const wait = nextFrameAt - elapsed;
+  return Math.max(1, Math.min(remaining, wait));
 }
 
 function nowMs(): number {
@@ -337,12 +361,14 @@ export function startGame(opts: GameOptions): GameHandle {
 
     if (hero) {
       const stride = state.phase === 'ready' ? readyTravel : state.distance + runPoseOffset;
-      const pose = state.phase === 'over'
-        ? hero.dead
-        : !state.onGround
-          ? hero.jump
-          : hero.run[Math.floor(stride / STRIDE_PX) % hero.run.length];
-      paintHero(ctx, hero, palette, pose, state.y);
+      const over = state.phase === 'over';
+      // 起跳/滞空也接着演奔跑动画（不切到另一套跳姿）：落地和撞死摔倒都从同一套跑姿
+      // 接过去，动作才连贯。 里程一直在涨，所以滞空时腿照样在迈。
+      const pose = over
+        ? deathPoseAt(hero, now - state.diedAt)
+        : hero.run[Math.floor(stride / STRIDE_PX) % hero.run.length];
+      // 撞死之后直接贴着地面线摆：哪怕她是跳在半空撞上的，也是摔到地上趴着。
+      paintHero(ctx, hero, palette, pose, over ? groundTop() : state.y);
     }
 
     // 分数只在**跑着的时候**画。 开局那一屏上它一定是 00000（没什么可说的），撞死之后
@@ -370,7 +396,13 @@ export function startGame(opts: GameOptions): GameHandle {
     }
     report(state.phase, state.score, state.best);
     draw(now);
-    return nextWakeMs(state);
+    const wake = nextWakeMs(state);
+    if (state.phase === 'over') {
+      // 世界已经冻住（引擎让 over 睡），但摔倒→趴稳还要演完这几帧才真正睡下去。
+      const deathWake = deathWakeMs(hero, now - state.diedAt);
+      if (Number.isFinite(deathWake)) return deathWake;
+    }
+    return wake;
   }
 
   resize(state.w);

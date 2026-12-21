@@ -1,6 +1,6 @@
 // 导演（src/player/timeline.ts）与停留策略（src/player/rotation.ts）的纯逻辑单测。
 //
-// 这里刻意**不**用真实 catalog：手搭两三个动作就足以把语义钉死 —— 乐句怎么往返、
+// 这里刻意**不**用真实 catalog：手搭两三个动作就足以把语义钉死 —— 乐句怎么正向放一遍、
 // 状态切换怎么稳定/退场、动作怎么不重样、限期怎么报。 全部用手摇时间驱动。
 
 import test from 'node:test';
@@ -97,33 +97,29 @@ function drive(
   return { steps, p };
 }
 
-test('phrase: one play walks 0→1→2→1→0, so it starts AND ends on the neutral frame', () => {
+test('phrase: one play walks 0→1→2 forward once at the frames\' own durations', () => {
   const a = anim([100, 200, 300]);
   const list = [a];
   const p = createPlayback(0);
   const at = (now: number) => tick(p, { now, animations: list }).frame;
 
-  // keys [0,1,2,1,0] at [0,100,300,645,805); total 1065.
+  // keys [0,1,2] at [0,100,300); total 600.
   assert.equal(at(0), a.frames[0]);
   assert.equal(at(99), a.frames[0]);
   assert.equal(at(100), a.frames[1], 'a frame boundary belongs to the NEXT key');
   assert.equal(at(299), a.frames[1]);
   assert.equal(at(300), a.frames[2]);
-  assert.equal(at(644), a.frames[2], 'the peak frame is held a little longer');
-  assert.equal(at(645), a.frames[1], 'the return trip starts after the peak hold');
-  assert.equal(at(804), a.frames[1]);
-  assert.equal(at(805), a.frames[0]);
-  assert.equal(at(1064), a.frames[0], 'and it settles on frame 0, not frame N−1');
-  assert.equal(at(1065), a.frames[0], 'one play is over: rest also stands on frame 0');
+  assert.equal(at(599), a.frames[2], 'the last frame keeps its own source duration');
+  assert.equal(at(600), a.frames[0], 'one play is over: rest stands on the loop start frame 0');
 });
 
-test('phrase: a real animation memoizes its shape, and every shape starts/ends at key 0', () => {
+test('phrase: a real animation memoizes its shape, and every shape walks 0..N−1 once', () => {
   const a = anim([120, 380]);
   const shape = phraseOf(a);
-  assert.equal(shape.keys[0], 0);
-  assert.equal(shape.keys[shape.keys.length - 1], 0);
+  assert.deepEqual(Array.from(shape.keys), [0, 1]);
+  assert.deepEqual(Array.from(shape.durs), [120, 380]);
   assert.equal(phraseOf(a), shape, 'cached on the animation object');
-  assert.ok(shape.total > 500, 'the return trip and the neutral beat make it longer than one pass');
+  assert.equal(shape.total, 500, 'no return trip and no extra neutral beat');
 });
 
 test('stepPlayback: the first tick commits the state instead of waiting for the settle', () => {
@@ -190,6 +186,26 @@ test('stepPlayback: urgent states skip the settle but still rewind frame by fram
   assert.equal(done.frameIndex, 0);
 });
 
+test('stepPlayback: a mid-action switch on a 60-frame action rewinds in at most outroMaxSteps', () => {
+  const long = anim(new Array(60).fill(100), 'long');
+  const p = createPlayback(0);
+  const at = (now: number, state: string) => stepPlayback(
+    { now, state, animations: [long], minDwellMs: 150, reduced: false, policy: ONE_PLAY, mirror: null },
+    p,
+  );
+
+  at(0, 'idle');
+  at(5700, 'tool'); // pending; settles 240 ms later, still mid-phrase at frame 59
+  const out = at(5940, 'tool');
+  assert.equal(out.state, 'idle');
+  assert.equal(p.mode, 'outro');
+  assert.equal(p.outroKeys.length, 12, 'the rewind is sampled, not all 59 frames');
+  assert.equal(p.outroKeys[0], 54);
+  assert.equal(p.outroKeys[p.outroKeys.length - 1], 0, 'and it still ends on the neutral frame');
+  assert.equal(at(5940 + 12 * 140 - 1, 'tool').state, 'idle', 'still rewinding just before the last step');
+  assert.equal(at(5940 + 12 * 140, 'tool').state, 'tool', '1.68 s instead of 8.3 s');
+});
+
 test('stepPlayback: switching while already on the neutral frame needs no outro at all', () => {
   const a = anim([300, 300, 300], 'wave');
   const list = [a];
@@ -200,7 +216,7 @@ test('stepPlayback: switching while already on the neutral frame needs no outro 
   );
 
   at(0, 'idle');
-  at(1150, 'idle'); // key 4 (frame 0) — the neutral tail of the phrase
+  at(1150, 'idle'); // phrase ended into rest, which stands on frame 0
   assert.equal(at(1390, 'tool').state, 'idle', 'the settle is still running…');
   assert.equal(at(1605, 'tool').state, 'idle', '…and the phrase ends into a rest first');
   const switched = at(1630, 'tool');
@@ -343,8 +359,8 @@ test('nextChangeMs: reports the exact next key boundary of the phrase', () => {
     [50, 50],
     [100, 200],
     [299, 1],
-    [300, 345],
-    [599, 46],
+    [300, 300],
+    [599, 1],
   ];
   for (const [now, expected] of checks) {
     const r = tick(p, { now, animations });
@@ -358,14 +374,14 @@ test('nextChangeMs: after a phrase it reports the rest, then the whole next phra
   const random = () => 0; // rest = 320 ms, always the low end
 
   const first = tick(p, { now: 0, animations, random });
-  assert.equal(first.nextChangeMs, 680, 'one play of a one-frame action is 500 + 180 ms');
+  assert.equal(first.nextChangeMs, 500, 'one play of a one-frame action is just its 500 ms');
 
-  const wrapped = tick(p, { now: 680, animations, random });
+  const wrapped = tick(p, { now: 500, animations, random });
   assert.equal(wrapped.frameIndex, 0);
   assert.equal(wrapped.nextChangeMs, 320, 'the between-action rest is its own deadline');
 
-  const next = tick(p, { now: 1000, animations, random });
-  assert.equal(next.nextChangeMs, 680, 'and then the next phrase starts');
+  const next = tick(p, { now: 820, animations, random });
+  assert.equal(next.nextChangeMs, 500, 'and then the next phrase starts');
 });
 
 test('nextChangeMs: an empty animation table asks for no deadline at all', () => {

@@ -2,7 +2,7 @@
 //
 // This file compiles to `client.artwork.js` (a sibling of `client.js` in the
 // plugin directory).  The module loader serves sibling `client.*.js` files on
-// demand, and client.js asks for this one with `require.async`.  The ~24MB of
+// demand, and client.js asks for this one with `require.async`.  The ~37MB of
 // packed frames stay out of the main bundle.
 
 import { CATALOG } from './skin/catalog.ts';

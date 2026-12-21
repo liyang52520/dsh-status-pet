@@ -309,7 +309,7 @@ export const THEME = [
   '.status-pet-field-label{flex:0 0 40px;font-size:12px;line-height:18px;padding-top:3px;color:var(--dsw-alias-label-tertiary);}',
   '.status-pet-field-body{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
   '.status-pet-library{flex:1 1 100%;display:flex;flex-direction:column;gap:1px;min-width:0;max-height:var(--status-pet-scroll-h,min(44vh,360px));overflow:auto;overscroll-behavior:contain;}',
-  // `contain:layout paint`：行里是一块**每帧都在画**的缩略图（ActionThumb），106 行同时
+  // `contain:layout paint`：行里是一块**每帧都在画**的缩略图（ActionThumb），107 行同时
   // 挂在滚动区里。 它只声明"这一行的内部排版与绘制和外面无关"，**不改尺寸**：行高仍由
   // 内容（80px 画布 + 5px 内边距）撑出来，`layout`（不是 `size`）不参与固有尺寸计算，
   // 行内也没有绝对定位的后代。 收益是缩放/换皮/滚动的失效传播被切在这一行之内。

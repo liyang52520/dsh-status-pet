@@ -1,7 +1,7 @@
 // The built-in registry — the only artwork there is.
 //
 // A built-in is a plain `Artwork` document (skin/model.ts).  The data ships as a
-// SEPARATE, lazily-loaded chunk (client.artwork.js), so ~24MB of packed frames never
+// SEPARATE, lazily-loaded chunk (client.artwork.js), so ~37MB of packed frames never
 // enter the main bundle: `installCatalog` swaps the registry in when the chunk
 // lands, and the live wardrobe re-resolves and broadcasts, so every canvas picks
 // the pixels up on its next frame.

@@ -685,7 +685,7 @@ test('主角：每个姿势都从她自己的动作库里来，而且都是真�
   const named: [string, (typeof hero.run)[number]][] = [
     ...hero.run.map((pose, i): [string, (typeof hero.run)[number]] => [`run[${i}]`, pose]),
     ['jump', hero.jump],
-    ['dead', hero.dead],
+    ...hero.death.map((pose, i): [string, (typeof hero.run)[number]] => [`death[${i}]`, pose]),
   ];
   for (const [key, pose] of named) {
     assert.ok(pose.sw > 0 && pose.sh > 0, `${key}：裁出来的那块不是空的`);
@@ -702,6 +702,14 @@ test('主角：每个姿势都从她自己的动作库里来，而且都是真�
   assert.ok(hero.run.length >= 2, `跑姿只有 ${hero.run.length} 帧，腿不会动`);
   const unique = new Set(hero.run.map((pose) => pose.sprite));
   assert.equal(unique.size, hero.run.length, '跑姿里有重复的帧，轮播会卡住');
+  // 死亡动画是"绊倒 → 趴地"的一整组不同画面，最后一张是宽大于高的趴姿。
+  assert.ok(hero.death.length >= 2, `死亡动画只有 ${hero.death.length} 帧，不会倒下去`);
+  assert.equal(new Set(hero.death.map((pose) => pose.sprite)).size, hero.death.length,
+    '死亡动画里有重复的帧，动起来会卡住');
+  assert.equal(hero.dead, hero.death[hero.death.length - 1], 'dead 就是死亡动画的最后一帧');
+  assert.ok(hero.dead.sw > hero.dead.sh, `最后一帧还是站着的（${hero.dead.sw} × ${hero.dead.sh}）`);
+  assert.ok(hero.deathFrameMs > 0, '死亡动画没有帧时长');
+  assert.equal(hero.deathMs, hero.death.length * hero.deathFrameMs, '死亡动画总时长 = 帧数 × 帧时长');
 });
 
 test('主角：每个姿势的脚底都落在地面线上，跳跃最高点头顶不出画布', async () => {
@@ -715,21 +723,30 @@ test('主角：每个姿势的脚底都落在地面线上，跳跃最高点头�
 
   // 这是 platform/game.ts 里那个映射，逐字抄过来的：两条边各自取整。
   // 如果哪天驱动改了算法而这里没改，下面的断言就会和屏上不一致 —— 那正是要发现的。
-  const named: [string, (typeof hero.run)[number]][] = [
+  const grounded: [string, (typeof hero.run)[number]][] = [
     ...hero.run.map((pose, i): [string, (typeof hero.run)[number]] => [`run[${i}]`, pose]),
     ['jump', hero.jump],
     ['dead', hero.dead],
   ];
-  for (const [key, pose] of named) {
+  for (const [key, pose] of grounded) {
     const top = Math.round(ground + (pose.sy - hero.boxTop) * LCD_ZOOM);
     const bottom = Math.round(ground + (pose.sy + pose.sh - hero.boxTop) * LCD_ZOOM);
     assert.equal(bottom, GAME.floor, `${key}：脚底正好在地面线上（不悬空、不陷进去）`);
     assert.ok(top >= 0, `${key}：站在地上时头顶在画布内`);
   }
+  // 摔倒中段的帧可以还悬在半空（绊倒那两下），但都不能陷进地面；最后一张趴稳在线上。
+  hero.death.forEach((pose, i) => {
+    const top = Math.round(ground + (pose.sy - hero.boxTop) * LCD_ZOOM);
+    const bottom = Math.round(ground + (pose.sy + pose.sh - hero.boxTop) * LCD_ZOOM);
+    assert.ok(bottom <= GAME.floor, `death[${i}]：不能陷进地面（${bottom} > ${GAME.floor}）`);
+    assert.ok(top >= 0, `death[${i}]：头顶在画布内`);
+  });
 
   // 跳到最高点时，她整个人还在画布里 —— 场地只有 `GAME.h`，这是硬约束。
+  // 滞空时画的是跑姿（不切跳帧），所以逐个跑姿算。
   const apex = ground - jumpHeight();
-  const pose = hero.jump;
-  const top = Math.round(apex + (pose.sy - hero.boxTop) * LCD_ZOOM);
-  assert.ok(top >= 0, `最高点头顶在画布内（${top}），不然跳起来会被切掉`);
+  hero.run.forEach((pose, i) => {
+    const top = Math.round(apex + (pose.sy - hero.boxTop) * LCD_ZOOM);
+    assert.ok(top >= 0, `最高点 run[${i}] 头顶在画布内（${top}），不然跳起来会被切掉`);
+  });
 });

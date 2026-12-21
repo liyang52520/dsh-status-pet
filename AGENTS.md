@@ -16,9 +16,9 @@ DSH 客户端插件：作曲家 dock 最左边一只像素鲸鱼娘，**只演�
 
 ```bash
 pnpm typecheck   # tsc --noEmit（src 与 test）
-pnpm test        # node --experimental-strip-types --test test/*.test.ts（20 文件 / 245 例 / ~3s）
+pnpm test        # node --experimental-strip-types --test test/*.test.ts（20 文件 / 247 例 / ~7s）
 pnpm check       # 上面两个
-pnpm build       # tsdown → client.js（~500 kB，gzip ~135 kB）+ client.artwork.js（~25 MB，打包帧，不压缩）
+pnpm build       # tsdown → client.js（~500 kB，gzip ~135 kB）+ client.artwork.js（~38 MB，差分打包帧，不压缩）
 pnpm perf        # perf/ 工装（node + 注入时钟，跑真实 src/），不是门禁
 ```
 
@@ -34,7 +34,7 @@ src/
              context(台词变量) tool-catalog roam(走路策略) tuning
   labels/    en.ts zh.ts + lines/{en,zh}.ts（各 3192 条）+ index.ts(NS/LABELS)
   skin/      geometry pixels model library overrides storage tones registry
-             documents resolve session walk validate catalog(24 MB 冻结素材，RLE 打包)
+             documents resolve session walk validate catalog(37 MB 冻结素材，差分打包)
   player/    phrase(乐句) rotation timeline(纯 reducer) scheduler(限期时钟) sync(take 频道)
   platform/  deps clock visibility raster bitmap surface roam game theme
   view/      pet-canvas line line-scroll reduce-motion reaction seat
@@ -67,17 +67,18 @@ tools/       reextract-artwork.mjs（从 preview/*.gif 重提 catalog；不进�
 1. **单一来源的几何。** `FACE = {128, canvasH:160, baseY:16, padX:16, maxOffset:16}`；
    canvas 尺寸只能从 `skin/geometry.ts` 取，组件不许重写。`maxOffset === padX` 由测试重算。
 2. **状态栏盒子恒为 `160 × 1/8 = 20` CSS px**，不随素材变。窗口是中间 3/5：角色本人
-   （含手持物，±48 以内）一刀不切；实测 106 个动作里 **65 个**被切道具边，最狠 **16 px**
-   （≈3.3 CSS px；20 帧采样比旧 4 帧多露出了动作中段，被切动作由 51 个增至 65 个，最狠一刀不变）。
-   `test/artwork.test.ts` 钉住 `clipped ≤ 65`、`worst ≤ 16`、`widest > half`。
+   （含手持物，±48 以内）一刀不切；实测 107 个动作里 **70 个**被切道具边，最狠 **16 px**
+   （≈3.3 CSS px；60 帧采样比旧 4 帧多露出了动作中段，被切动作由 51 个增至 69 个，
+   再加摔倒趴地变成 70 个，最狠一刀不变）。
+   `test/artwork.test.ts` 钉住 `clipped ≤ 70`、`worst ≤ 16`、`widest > half`。
 3. **弹窗是正方形 147 × 147。** 高度从 `GAME.h` 长出来，宽度由字幕框撑开；`POPUP_METRICS`
    （`platform/theme.ts`）是唯一出处，CSS 由它拼、`popupSize()` 复算，`test/game.test.ts`
    断言 `w === h` 且 `stageH === GAME.h`。**改 `GAME.h` 必须重解 `lineW`**（现在是 120）。
 4. **面板不许因翻页/换行变尺寸**：舞台定高，信息页与游戏页都用 `visibility` 藏宠物而不是卸载
    （卸载会重绑 surface、动画从头来）。
 5. **素材只有一张脸。** 每帧一个 `Drawing`（`art` 必填，就是整个 128 px 角色），
-   `dx`/`dy` 是普通 sprite px（冻结目录 2108 帧全为 0）；`validateArtwork` 拒绝 `art` 里
-   出现 `rows`/`prop` 以外的键。帧数 ≤ 20、`ms ∈ [50, 5000]`、每个状态 ≤ 64 个动作。
+   `dx`/`dy` 是普通 sprite px（冻结目录 6295 帧全为 0）；`validateArtwork` 拒绝 `art` 里
+   出现 `rows`/`prop` 以外的键。帧数 ≤ 60、`ms ∈ [50, 5000]`、每个状态 ≤ 64 个动作。
 6. **弹窗只被 `createPortal` 卡住。** `POPUP_OK = !!createPortal && React.useState`，
    **绝不**依赖 primitives 的某个导出（0.2.2-alpha.2 删 `useAnchoredPosition` 就是这样把点击
    打死的）。定位与外点关闭是本插件自己的 `view/dock/anchor.ts`。`test/deps.test.ts` 钉住。
@@ -90,7 +91,7 @@ tools/       reextract-artwork.mjs（从 preview/*.gif 重提 catalog；不进�
    **所有变量为空**时仍读得通（`VARS_FALLBACK` 补通用名词）；变量必须被渲染器认识。
    命令/URL 过 `redactSecrets`（`--token=`、`Bearer`、`api_key=`）；**截断不是隐私措施**。
 10. **不要把台词绑到动作 id 上。** 池按状态分，动作只通过 `skin/tones.ts` 的五个音区收窄
-    （106 个动作：calm 29 / bright 38 / busy 15 / formal 10 / worry 14）。
+    （107 个动作：calm 29 / bright 38 / busy 15 / formal 10 / worry 15）。
 11. **旋转的台词不许进 live region。** 唯一的 `role="status"` 是 dock 里常驻的视觉隐藏节点，
     只说状态真话；弹窗 `aria-modal`、打开即聚焦、Esc 回焦到 pill。
 12. **游戏的两条不变量由 `GAME` 推导，不靠手感**：间距（落地后还来得及再跳）与
@@ -131,16 +132,23 @@ Artwork = { palette: string[]; actions: Action[]; states: { [state]: string[] } 
 ```
 
 - 像素是两字符一格：`..` 透明，其余是调色板下标（0 号固定透明，1–255 是颜色，上限 256 槽）。
-- 内置素材**冻结**：`src/skin/catalog.ts`（1 个皮肤、106 个动作、2108 帧：105 个 20 帧动作 +
-  手烘的 8 帧跑姿 `yuandi-zuozhuan-benpao`）就是源头。帧在文件里用 base64 游程编码**打包**
-  （`skin/pixels.ts` 的 `packedDrawing`），运行时仍是 `Drawing`：`rows` getter 需要时才展开，
-  `spriteFor` 直接解包成 `Uint8Array`。每个动作的帧均匀采自 `preview/*.gif` 的整个循环（20 帧）；
-  播放节奏按旧的 5 档 `frameMs` 重映射到 **140/150/160/170/220 ms**（常规 3.4 s/轮 ≈ 源速 2.9×，
-  快速组下限 140 ms，睡眠 4.4 s/轮）—— 原样保留旧循环时长会让 10 s 源动画变成 4.5–8.3× 快进。
+- 内置素材**冻结**：`src/skin/catalog.ts`（1 个皮肤、107 个动作、6295 帧：104 个 60 帧的 10 s
+  动作 + 1 个 29 帧的 4.91 s 动作 + 手烘的 8 帧跑姿 `yuandi-zuozhuan-benpao` + 手烘的
+  18 帧摔倒趴地 `yuandi-shuai-dao-pa-di`）就是源头。动作帧
+  在文件里按**序列打包**（`skin/pixels.ts` 的 `packedFrames`）：第 0 帧是绝对 base64 游程编码，
+  后续帧是逐行 span 差分的 base64；运行时仍是普通 `Frame[]`/`Drawing`：`rows` getter 需要时
+  才展开，`spriteFor` 沿每个动作的共享游标直接解码成 `Uint8Array`。
+- 播放**按源 GIF 原速**：每个 GIF 的帧延迟总和就是时长（10 s；垂头叹气 4.91 s），默认按 6 fps
+  采样（half of 源 12 fps）→ 60 帧 × 167 ms（短动作 29 帧 × 169 ms）；`frameMs` 由源时长算出。
   调色板、动作 id、状态表与跑姿沿用冻结版本。重新提取：
-  `node --experimental-strip-types tools/reextract-artwork.mjs <previewDir> [frames]`。
-- 内置动作的帧在 `catalog.ts` 里是按动作均匀采样的 20 帧（旧版只有 4 帧，播起来卡）；
-  `yuandi-zuozhuan-benpao` 是游戏跑姿，保留原来手工重烘 / 脚底对齐的 8 帧，不参与重采样。
+  `node --experimental-strip-types tools/reextract-artwork.mjs <previewDir> [fps=6]`。
+- 内置动作的帧按源 GIF 原速 6 fps 均匀采样（60 帧/10 s；短动作 29 帧）；
+  `yuandi-zuozhuan-benpao` 是游戏跑姿，保留原来手工重烘 / 脚底对齐的 8 帧，不参与重采样；
+  `yuandi-shuai-dao-pa-di` 是游戏死亡动画，取同一源 GIF 的源帧 53..70（绊倒 → 脸朝下 →
+  闭眼趴稳），保留源速 83 ms/帧、脚底和跑姿对齐到同一行，也不参与重采样；
+  游戏里跳跃取 `beixiayitiao-zhamao` 的第 15 帧（源 30 帧）保持原来的离地姿势。
+- 乐句是**正向放一遍**（0→…→N−1，不再倒放）：源 GIF 首尾无缝，乐句后的停顿/换场停在帧 0；
+  状态中途切换的退场按 `outroMaxSteps=12` 等距抽样倒回帧 0（不会因为 60 帧拖 8 秒）。
 - 读取链：`documentOf(name)`（catalog + 用户 assignment 差异，按 store 修订 memo）→
   `resolveSkin()`（按 Artwork 身份 memo）→ `session.activeSkin()/bestSkin()`（同一份解析，
   两层直播层画的是同一个东西）→ `platform/surface.ts`。
@@ -155,14 +163,17 @@ Artwork = { palette: string[]; actions: Action[]; states: { [state]: string[] } 
   `translateX(min(0px, calc(var(--status-pet-line-w) - 100%)))`，**不是 JS 算的数**。
   减少动态时退化成省略号，同一个框。
 - 游戏：规则全在 `game/engine.ts`（无 DOM/时钟/`Math.random`，随机源与时刻入参）；主角从
-  **当前皮肤的动作库**取（跑姿整组 2–8 帧 + 跳 + 摔，量包围盒后裁到盒子），`platform/game.ts`
+  **当前皮肤的动作库**取（跑姿整组 2–8 帧，起跳/滞空也继续演跑姿、不切另一套跳姿；
+  死亡动画整组 18 帧；量包围盒后裁到盒子。 碰撞盒取跑和参考跳帧的并集，死亡趴姿比站着宽
+  但不参与碰撞），`platform/game.ts`
   在逻辑像素上水平镜像（素材朝左，她朝右跑），backing store ×4、透明底、整数像素。
   一颗键管开局/跳/回旋/重开（Space / ↑ / W / 点屏）；起跳后下落越过半程再按一次是
   弱一档的「回旋」，一次起跳只有一次，顶点不越过原地跳。 障碍上方按
   `GAME.starChance` 挂星星，吃到连击从 1 到 5（每颗 5×连击，漏一颗清零），分数 =
   跑程分 + 星星加分；**焦点在输入框里时一个键都不吃**。
   只有 `run` 阶段每帧唤醒；`ready` 按 `GAME.readyFrameMs`（70 ms）慢拍换跑姿，只动
-  视觉里程（`readyTravel`）不推进世界；`over` 才用 `Infinity` 睡到下一次按键。 翻走
+  视觉里程（`readyTravel`）不推进世界；`over` 先按死亡动画自己的 `frameMs`（83 ms）把
+  "绊倒 → 趴地"演完，之后才用 `Infinity` 睡到下一次按键。 翻走
   即销毁，回来是新一局。 开局等待时她就在原地跑，按下开始把相位交给 `runPoseOffset`，
   不冻在第一帧、也不因为开局跳一下。
   节奏来自 `firstSpawnPx 70`、`gapBase 80 + speed×0.62 + [0,28]`（开局约 1.4 s 一株，
@@ -230,8 +241,8 @@ epoch ms —— 不是设置，也不是在后台计数：弹窗关着时动画�
 - **限期时钟**（`player/scheduler.ts` + `platform/clock.ts`）：ticker 返回"下次何时需要我"，
   `Infinity` = 睡到 `wake()`；≤ 16 ms 用 rAF 贴 vsync，更远用一个 `setTimeout`；
   `maxSleepMs = 1000` 是漏唤醒安全网。隐藏页不武装任何东西，恢复后**一帧内**补齐；
-  抛错的 ticker 报一次然后被停用。实测 24 状态 × 60 虚拟秒：唤醒 **86376 → 3139（−96.4%）**，
-  绘制帧逐帧一致（`test/clock.test.ts`、`test/perf-parity.test.ts`）。
+  抛错的 ticker 报一次然后被停用。实测 24 状态 × 60 虚拟秒（60 帧原速素材/正向乐句）：
+  唤醒 **86376 → 9005（−89.6%）**，绘制帧逐帧一致（`test/clock.test.ts`、`test/perf-parity.test.ts`）。
 - **可见性闸**：一个 `IntersectionObserver` 管所有画布，离屏（320 px 预热边距）直接脱离时钟，
   不是"进来了再早退"。
 - **Surface**：皮肤每次变更解析一次（不是每帧）；脏检查看 sprite 身份与 `dx/dy`；
@@ -256,12 +267,12 @@ epoch ms —— 不是设置，也不是在后台计数：弹窗关着时动画�
 | `discourse` | 无空白拍、抽取 id 属于池、近期窗口、序列跨填充词续完、事件优先、心情、减少动态 |
 | `artwork` | `validateArtwork` 全目录、音区全覆盖、无孤儿动作、解析全性与 memo、Resident 裁切量级 |
 | `skin` | 像素编解码、几何钉、assignment 清洗、库规则、存储身份与拒写 |
-| `player` `scroll` | 乐句首尾都在中性帧、纯 reducer、`planScroll` 终点与 CSS 表达式一致 |
+| `player` `scroll` | 乐句正向放一遍原速帧、纯 reducer、`planScroll` 终点与 CSS 表达式一致 |
 | `clock` `perf-parity` | 与旧每帧循环逐帧一致、只有到期才叫醒、隐藏页不武装、端到端像素 |
 | `surface` `bitmap` | 脏矩形等价全清、1×1 延迟分配、LRU 预算与命中 |
 | `selection` | 300 个 token 不动 dock 的订阅、facts/tools 身份复用 |
 | `roam` | 不越界（含 NaN/Infinity/60 种子）、会转身会到站、帧率无关、时钟跳变不瞬移 |
-| `game` `game-driver` | 跳得起/落得下、两条不变量、回旋顶点与一次限制、星星碰撞/连击/加分、间距与生成节奏、难度权重与速度曲线、碰撞内缩、帧率无关、同种子同局、最高分只增；驱动层真的画了人/分数/星星、ready 原地跑换帧、布景比例、一键三用 |
+| `game` `game-driver` | 跳得起/落得下、两条不变量、回旋顶点与一次限制、星星碰撞/连击/加分、间距与生成节奏、难度权重与速度曲线、碰撞内缩、帧率无关、同种子同局、最高分只增；驱动层真的画了人/分数/星星、ready 原地跑换帧、撞死后演完摔倒趴地再睡、布景比例、一键三用 |
 | `sky` | 太阳/月亮/山的盒子从 ASCII 量、太阳/月亮的弧按本地钟（06:00–18:00 太阳，其余月亮）走且 1440 分钟都不压分数、云在 `CLOUD_BAND` 里、山脊可平铺并踩在 `GAME.floor` 上、SVG 宽高与两种墨、云的实心剪影 mask 与屏同底色的云影（`SCREEN_BG`/`SCREEN_H`，一整天不压分数）、天空的 CSS 关键帧只碰 transform/opacity 且减少动态时全关、鸟已撤掉；相位锚点只存一次，重开时用 elapsed 补算负 delay |
 | `anchor` `deps` | 上下翻转/夹取/NaN 不进 style、portal 面板算"里面"；`POPUP_OK` 只认 `createPortal` |
 
@@ -285,8 +296,10 @@ epoch ms —— 不是设置，也不是在后台计数：弹窗关着时动画�
    B 显示真话与「在演：<动作名>」；Esc/外点关闭并回焦。
 3. C 游戏：一打开她就在**原地跑**（还没按开局，不能自动开始）；按下后脚步接上继续跑；
    开局一秒内第一株仙人掌就进来，之后约 1.2–1.5 s 一株；
-   跳得过高矮仙人掌；下落越过半程再按能回旋一次；接近顶点能吃到星星，左上角出现星 + 连击数，
-   漏一颗消失，分数加 5/10/…/25；撞死定格、分数与最高分可见；重开正常；
+   跳得过高矮仙人掌（起跳/滞空仍演奔跑动画，不切另一套跳姿）；下落越过半程再按能回旋一次；
+   接近顶点能吃到星星，左上角出现星 + 连击数，
+   漏一颗消失，分数加 5/10/…/25；撞死后她绊倒、脸朝下趴到地上（约 1.5 s 演完停在趴姿），
+   分数与最高分可见；重开正常；
    重载后最高分还在；游戏页开着时在输入框打字不会让她跳。
 4. 发一条消息：think → reasoning → preparing → 工具态（shell/read/search/write）→ stream →
    done → sleep；单步超过 45 s 自动转 `slow`。

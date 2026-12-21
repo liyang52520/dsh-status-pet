@@ -2,25 +2,24 @@
 // Re-extract src/skin/catalog.ts from the source preview GIFs.
 //
 // Usage:
-//   node --experimental-strip-types tools/reextract-artwork.mjs <previewDir> [frames=20]
+//   node --experimental-strip-types tools/reextract-artwork.mjs <previewDir> [fps=6]
 //
 // <previewDir> is the directory holding `<origin>.gif` files (the action `origin`
 // in catalog.ts names the source GIF). The script:
-//   · decodes each GIF frame with a dependency-free pure-Node decoder;
-//   · samples `frames` evenly across the whole loop (round(i * n / frames) % n);
+//   · decodes each GIF frame with a dependency-free pure-Node decoder and sums
+//     the GIF's own frame delays (the source loops are 10.0 s; one is 4.91 s);
+//   · samples at `fps` (default 6, half the GIFs' native 12 fps): frame count =
+//     round(duration × fps), `frameMs` = round(duration / count), so playback
+//     lasts exactly as long as the source GIF;
 //   · crops the 128×128 face at BODY_BOX (46,4,174,132) and keys out the green
 //     screen (g - r > 40 && g - b > 40), exactly like the original extraction;
 //   · maps pixels to the existing frozen 255-colour palette (nearest RGB);
-//   · retunes playback pacing for 20-frame actions: old 300/350/500/550/850 ms
-//     groups map to 140/150/160/170/220 ms per frame (see PACE below);
-//   · preserves `yuandi-zuozhuan-benpao` (the hand-rebaked 8-frame game run cycle)
-//     and the palette / ids / names / state table verbatim;
-//   · packs every frame as base64 run-length pairs understood by `skin/pixels.ts`
-//     (`packedDrawing`) and rewrites src/skin/catalog.ts.
-//
-// The runtime model is untouched: each frame is still a `Drawing` with 128×128
-// two-character rows; the packed form only keeps the source small enough to ship
-// 20 frames per action (~24 MB instead of ~80 MB of raw rows).
+//   · preserves the hand-rebaked game actions (`yuandi-zuozhuan-benpao` 8-frame run
+//     cycle, `yuandi-shuai-dao-pa-di` fall-and-lie death animation) and the
+//     palette / ids / names / state table verbatim;
+//   · packs each action as a base64 sequence understood by `skin/pixels.ts`
+//     (`packedFrames`): absolute RLE for frame 0, per-row spans for later frames,
+//     so 60-frame actions cost ~37 MB instead of ~70 MB as independent RLE.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,24 +28,21 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CATALOG_PATH = path.join(ROOT, 'src', 'skin', 'catalog.ts');
 const previewDir = process.argv[2] || process.env.PET_PREVIEW_DIR;
-const FRAMES = Number(process.argv[3] || 20);
+const FPS = Number(process.argv[3] || 6);
 if (!previewDir) {
-  console.error('usage: node --experimental-strip-types tools/reextract-artwork.mjs <previewDir> [frames]');
+  console.error('usage: node --experimental-strip-types tools/reextract-artwork.mjs <previewDir> [fps]');
   process.exit(2);
 }
-if (!Number.isInteger(FRAMES) || FRAMES < 1 || FRAMES > 20) {
-  console.error('frames must be an integer in 1..20 (skin/model.ts MAX_FRAMES)');
+if (!Number.isFinite(FPS) || FPS <= 0 || FPS > 12) {
+  console.error('fps must be in (0, 12]');
   process.exit(2);
 }
 
 const GRID = 128;
+const MAX_FRAMES = 60;
 const BODY_BOX = [46, 4, 46 + GRID, 4 + GRID];
 const BG_TOL = 40;
-const SPECIAL = 'yuandi-zuozhuan-benpao';
-// Playback pacing for 20-frame actions (the original 4-frame `frameMs` groups).
-// Replacing 4 held poses with 20 smooth ones at the same total loop length played
-// as 4.5–8.3× the source GIF speed; these targets slow it to ~2.3–3.6×.
-const PACE = new Map([[300, 140], [350, 150], [500, 160], [550, 170], [850, 220]]);
+const SPECIAL = new Set(['yuandi-zuozhuan-benpao', 'yuandi-shuai-dao-pa-di']);
 
 // ── GIF decoder (LZW + disposal compositing), no dependencies ──
 
@@ -295,7 +291,7 @@ function parseRows(rows) {
   return out;
 }
 
-function encodeRle(px) {
+function encodeAbsolute(px) {
   const bytes = [];
   for (let y = 0; y < GRID; y++) {
     let x = 0;
@@ -310,28 +306,56 @@ function encodeRle(px) {
   return Buffer.from(bytes).toString('base64');
 }
 
+function encodeDelta(prev, cur) {
+  const bytes = [];
+  for (let y = 0; y < GRID; y++) {
+    const base = y * GRID;
+    const spans = [];
+    let x = 0;
+    while (x < GRID) {
+      while (x < GRID && cur[base + x] === prev[base + x]) x++;
+      if (x >= GRID) break;
+      const start = x;
+      while (x < GRID && cur[base + x] !== prev[base + x]) x++;
+      spans.push(start, x - start);
+      for (let i = start; i < x; i++) spans.push(cur[base + i]);
+    }
+    let spanCount = 0;
+    for (let i = 0; i < spans.length; ) {
+      spanCount++;
+      i += 2 + spans[i + 1];
+    }
+    bytes.push(spanCount);
+    for (const v of spans) bytes.push(v);
+  }
+  return Buffer.from(bytes).toString('base64');
+}
+
+function encodeSequence(pxFrames) {
+  const out = [encodeAbsolute(pxFrames[0])];
+  for (let i = 1; i < pxFrames.length; i++) out.push(encodeDelta(pxFrames[i - 1], pxFrames[i]));
+  return out;
+}
+
 const actions = [];
 let totalB64 = 0;
 let totalFrames = 0;
 for (const action of current.actions) {
   let frames;
   let frameMs = action.frameMs;
-  if (action.id === SPECIAL) {
-    frames = action.frames.map((f) => encodeRle(parseRows(f.art.rows)));
+  if (SPECIAL.has(action.id)) {
+    frames = encodeSequence(action.frames.map((f) => parseRows(f.art.rows)));
   } else {
     const gifPath = path.join(previewDir, action.origin + '.gif');
     if (!fs.existsSync(gifPath)) throw new Error('missing source GIF: ' + gifPath);
     const gif = decodeGif(gifPath);
     const n = gif.frames.length;
-    const picks = Array.from({ length: FRAMES }, (_, i) => Math.round((i * n) / FRAMES) % n);
-    frames = picks.map((fi) => encodeRle(frameIndices(gif, fi)));
-    if (PACE.has(action.frameMs) && action.frames.length !== FRAMES) {
-      frameMs = PACE.get(action.frameMs);
-    } else if (action.frames.length === FRAMES) {
-      frameMs = action.frameMs;
-    } else {
-      frameMs = Math.max(50, Math.round((action.frameMs * action.frames.length) / FRAMES));
-    }
+    const durationMs = gif.frames.reduce((sum, f) => sum + f.delay, 0) * 10;
+    const count = Math.max(1, Math.min(MAX_FRAMES, Math.round((durationMs * FPS) / 1000)));
+    const picks = Array.from({ length: count }, (_, i) => Math.round((i * n) / count) % n);
+    if (new Set(picks).size !== picks.length) throw new Error(action.id + ': duplicate sampled frames');
+    frames = encodeSequence(picks.map((fi) => frameIndices(gif, fi)));
+    frameMs = Math.max(16, Math.round(durationMs / count));
   }
   totalB64 += frames.reduce((sum, f) => sum + f.length, 0);
   totalFrames += frames.length;
@@ -342,23 +366,23 @@ for (const action of current.actions) {
 
 const lines = [];
 lines.push('// Built-in artwork catalog — extracted from the source preview GIFs');
-lines.push('// (`assets/preview/*.gif`), ' + FRAMES + ' frames per action sampled evenly across');
-lines.push('// the loop at the palette/popup crop, plus the hand-rebaked 8-frame run');
-lines.push('// cycle used by the game.  The source GIFs are raw material; THIS FILE');
-lines.push('// is the frozen source of truth at runtime.');
+lines.push('// (`assets/preview/*.gif`) at their native duration × ' + FPS + ' fps (60 frames per');
+lines.push('// 10 s action), plus the hand-rebaked 8-frame run cycle used by the game.');
+lines.push('// The source GIFs are raw material; THIS FILE is the frozen source of truth.');
 lines.push('//');
-lines.push('// Each frame is packed in `art` as base64 run-length pairs (see');
-lines.push('// skin/pixels.ts): `packedDrawing` returns a normal `Drawing` whose');
-lines.push('// `rows` getter materializes the canonical two-character pixels, while');
-lines.push('// `spriteFor` decodes the packed stream directly into a sprite.');
+lines.push('// Each action is packed as a frame sequence (see skin/pixels.ts): frame 0 is');
+lines.push('// absolute base64 RLE, later frames are base64 per-row deltas against the');
+lines.push('// previous frame.  `packedFrames` returns normal frames whose `rows` getter');
+lines.push('// materializes canonical two-character pixels, while `spriteFor` decodes the');
+lines.push('// packed stream directly into a sprite.');
 lines.push('//');
 lines.push('// Regenerate with:');
-lines.push('//   node --experimental-strip-types tools/reextract-artwork.mjs <previewDir> ' + FRAMES);
+lines.push('//   node --experimental-strip-types tools/reextract-artwork.mjs <previewDir> ' + FPS);
 lines.push('//');
 lines.push('// See skin/model.ts for the shape, skin/validate.ts for the invariant check.');
 lines.push('');
 lines.push("import type { Artwork } from './model.ts';");
-lines.push("import { packedDrawing } from './pixels.ts';");
+lines.push("import { packedFrames } from './pixels.ts';");
 lines.push('');
 lines.push('export const CATALOG: Record<string, Artwork> = {');
 lines.push('  "whale-chan": {');
@@ -371,11 +395,11 @@ for (let ai = 0; ai < actions.length; ai++) {
   lines.push('        "name": ' + JSON.stringify(a.name) + ',');
   lines.push('        "origin": ' + JSON.stringify(a.origin) + ',');
   lines.push('        "frameMs": ' + a.frameMs + ',');
-  lines.push('        "frames": [');
+  lines.push('        "frames": packedFrames([');
   for (let fi = 0; fi < a.frames.length; fi++) {
-    lines.push('          { "art": packedDrawing("' + a.frames[fi] + '") }' + (fi < a.frames.length - 1 ? ',' : ''));
+    lines.push('          "' + a.frames[fi] + '"' + (fi < a.frames.length - 1 ? ',' : ''));
   }
-  lines.push('        ]');
+  lines.push('        ])');
   lines.push('      }' + (ai < actions.length - 1 ? ',' : ''));
 }
 lines.push('    ],');

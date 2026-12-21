@@ -6,17 +6,17 @@
 //
 // 现在它多做了三件事，全部仍然**纯逻辑、DOM-free**，可以用手摇时钟单测：
 //
-//   · **乐句**（player/phrase.ts）：每个动作演成 0→…→N−1→…→0 的一次往返，首尾
-//     都落在作者画的近似中性帧上。 动作之间永远经过中性，不存在帧 N−1 → 0 的
-//     硬切。
+//   · **乐句**（player/phrase.ts）：每个动作按源 GIF 原速正向演完 0→…→N−1；
+//     乐句后的停顿/换场停在帧 0（源 GIF 的循环起点），不会把动作倒放着演。
 //   · **导演**：动作不是一个接一个地随机重掷，而是按音区编成「场景」——同一音区
 //     连着演 3–5 个动作，再换主题；近期演过的动作在窗口内不会再被抽到。 一个动作
-//     连续演 `minPlays`（+抖动，现为 1–2 遍）遍乐句，中间留一段中性停顿。 于是 106 个动作是
-//     一段有主题、有呼吸的连续表演，而不是 106 次切换。
+//     连续演 `minPlays`（+抖动，现为 1–2 遍）遍乐句，中间留一段中性停顿。 于是 107 个动作是
+//     一段有主题、有呼吸的连续表演，而不是 107 次切换。
 //   · **换场**：新状态要先稳定 `stateSettleMs` 才值得为它换动作（流式输出里
 //     think/stream/tool 来回跳不会把她甩成抽搐）。 真要换时，如果此刻不是中性
-//     姿势，就先按当前动作**逐帧倒回中性帧**（普通 140ms/帧，紧急 80ms/帧），
-//     再开始新状态的第一段乐句。 紧急状态（等你回答 / 出错 / 被摸）不等稳定期。
+//     姿势，就先从当前帧按步长**倒回中性帧**（最多 `outroMaxSteps` 步，普通
+//     140ms/步，紧急 80ms/步），再开始新状态的第一段乐句。 紧急状态（等你回答 /
+//     出错 / 被摸）不等稳定期。
 //
 // 契约仍然是 `nextChangeMs`：导演知道下一帧边界、下一段停顿的结束、以及待切换
 // 状态的稳定期，所以限期时钟（player/scheduler.ts）只在那一刻叫醒它。 这是这套
@@ -63,7 +63,7 @@ export interface PlaybackState {
   mode: PlaybackMode;
   /** 当前乐句的开始时刻。 */
   phraseStart: number;
-  /** 当前乐句（动作的 ping-pong 形状）。 */
+  /** 当前乐句（动作的正向一遍形状）。 */
   phrase: PhraseShape | null;
 
   /** 这一段中性停顿何时结束（mode === 'rest'）。 */
@@ -335,10 +335,14 @@ function rebase(p: PlaybackState, input: TickInput, now: number): void {
   startPhrase(p, now);
 }
 
-/** 从当前姿势逐帧倒回中性帧，再提交 `targetState`。 只在当前不在第 0 帧时调用。 */
+/** 从当前姿势按步长倒回中性帧，再提交 `targetState`。 只在当前不在第 0 帧时调用。 */
 function startOutro(p: PlaybackState, fromKey: number, targetState: string, urgent: boolean, now: number): void {
-  const keys: number[] = [];
-  for (let key = fromKey - 1; key >= 0; key--) keys.push(key);
+  const maxSteps = Math.max(1, Math.floor(TUNING.outroMaxSteps));
+  const steps = Math.min(fromKey, maxSteps);
+  const keys: number[] = new Array(steps);
+  for (let i = 0; i < steps; i++) {
+    keys[i] = Math.round((fromKey * (steps - 1 - i)) / steps);
+  }
   p.outroKeys = keys;
   p.outroStart = now;
   p.outroStepMs = urgent ? TUNING.urgentOutroStepMs : TUNING.outroStepMs;

@@ -8,7 +8,7 @@
 // ONE definition.
 //
 // `usageIndex` builds id → the states that play it in one pass per artwork and
-// caches it by the artwork object, so a list of 106 rows does not rescan eleven
+// caches it by the artwork object, so a list of 107 rows does not rescan eleven
 // states each.
 
 import { STATE_NAMES } from '../behavior/vocabulary.ts';

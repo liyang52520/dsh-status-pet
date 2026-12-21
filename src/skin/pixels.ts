@@ -10,14 +10,14 @@
 // table so a pixel is decoded in exactly one way, and `resolve.ts` reuses
 // `blankRows` so "a blank canvas" has exactly one definition.
 //
-// Built-in frames are PACKED in `catalog.ts` (run-length pairs, base64) so a
-// 20-frame action costs about as much source as the old 4-frame one while
-// keeping the runtime contract untouched: `packedDrawing` returns a `Drawing`
-// whose `rows` getter materializes the canonical two-character rows on demand,
-// and `spriteFor` reads the packed stream straight into a `Uint8Array` without
-// ever building row strings.
+// Built-in actions are PACKED in `catalog.ts` as a frame sequence: frame 0 is
+// absolute run-length pairs (base64), each later frame is a per-row span delta
+// against the previous one (base64).  `packedFrames` returns ordinary `Frame`
+// objects whose drawings lazily materialize the canonical two-character `rows`
+// and whose `spriteFor` fast path decodes the sequence straight into a
+// `Uint8Array`; 60-frame native-speed actions stay ~37 MB instead of ~70 MB.
 
-import type { Drawing, PixelSource, Prop, Sprite } from './model.ts';
+import type { Drawing, Frame, PixelSource, Prop, Sprite } from './model.ts';
 import { FACE } from './geometry.ts';
 
 /** How many characters one pixel takes in a row. */
@@ -92,7 +92,13 @@ export function parseRows(rows: string[]): { w: number; h: number; px: Uint8Arra
 // memoized on the getter: `spriteFor` uses the packed fast path and caches the
 // parsed `Sprite`, so the row strings only exist while a validator walks them.
 
-const PACKED = new WeakMap<object, string>();
+interface PackedEntry {
+  encoded: readonly string[];
+  cursor: { index: number; px: Uint8Array };
+  index: number;
+}
+
+const PACKED = new WeakMap<object, PackedEntry>();
 
 const B64 = new Int16Array(128).fill(-1);
 {
@@ -121,10 +127,10 @@ function decodeBase64(text: string): Uint8Array {
   return out.subarray(0, at);
 }
 
-/** One packed byte stream → a `size`-pixel square of palette indices. */
-function unpackIndices(encoded: string, size: number): Uint8Array {
+/** Frame 0: absolute run-length pairs over a `size`-pixel square. */
+function decodeBaseFrame(encoded: string, px: Uint8Array): void {
+  const size = FACE.size;
   const bytes = decodeBase64(encoded);
-  const px = new Uint8Array(size * size);
   let p = 0;
   for (let y = 0; y < size; y++) {
     const base = y * size;
@@ -137,24 +143,69 @@ function unpackIndices(encoded: string, size: number): Uint8Array {
       x += run;
     }
   }
-  return px;
+}
+
+/** Later frames: per row, a span count then `(startX, len, values…)` spans. */
+function applyDeltaFrame(encoded: string, px: Uint8Array): void {
+  const size = FACE.size;
+  const bytes = decodeBase64(encoded);
+  let p = 0;
+  for (let y = 0; y < size; y++) {
+    const base = y * size;
+    const spans = bytes[p++];
+    if (spans === undefined) throw new Error('packed frame is corrupt');
+    for (let s = 0; s < spans; s++) {
+      const start = bytes[p++];
+      const len = bytes[p++];
+      if (start === undefined || len === undefined || len < 1 || start + len > size) {
+        throw new Error('packed frame is corrupt');
+      }
+      for (let j = 0; j < len; j++) {
+        const value = bytes[p++];
+        if (value === undefined) throw new Error('packed frame is corrupt');
+        px[base + start + j] = value;
+      }
+    }
+  }
+}
+
+/** Decode `entry`'s frame, walking the shared per-action cursor so sequential
+ *  reads (validation, resolution, playback) touch each delta exactly once. */
+function decodeFrame(entry: PackedEntry): Uint8Array {
+  const { encoded, cursor, index: target } = entry;
+  if (cursor.px.length && cursor.index === target) return cursor.px;
+  const size = FACE.size;
+  if (!cursor.px.length || target < cursor.index) {
+    cursor.px = new Uint8Array(size * size);
+    if (!encoded.length) {
+      cursor.index = 0;
+      return cursor.px;
+    }
+    decodeBaseFrame(encoded[0], cursor.px);
+    cursor.index = 0;
+  }
+  for (let k = cursor.index + 1; k <= target; k++) {
+    const step = encoded[k];
+    if (step === undefined) throw new Error('packed frame is missing');
+    applyDeltaFrame(step, cursor.px);
+    cursor.index = k;
+  }
+  return cursor.px;
 }
 
 const HEX_PIXEL: string[] = Array.from({ length: 256 }, (_, i) => (i === 0 ? TRANSPARENT : hexPixel(i)));
 
-/** A packed frame as canonical rows (each pixel two characters). */
-function packedRows(encoded: string): string[] {
+function rowsFromIndices(px: Uint8Array): string[] {
   const size = FACE.size;
-  const bytes = decodeBase64(encoded);
   const rows = new Array<string>(size);
-  let p = 0;
   for (let y = 0; y < size; y++) {
+    const base = y * size;
     let row = '';
     let x = 0;
     while (x < size) {
-      const run = bytes[p++];
-      const value = bytes[p++];
-      if (!(run > 0) || x + run > size || value === undefined) throw new Error('packed frame is corrupt');
+      const value = px[base + x];
+      let run = 1;
+      while (x + run < size && px[base + x + run] === value) run++;
       row += HEX_PIXEL[value].repeat(run);
       x += run;
     }
@@ -163,19 +214,25 @@ function packedRows(encoded: string): string[] {
   return rows;
 }
 
-/** Build the `Drawing` for one packed frame.  Same shape as an authored
- *  drawing; `rows` materializes on read, and `spriteFor` takes the fast path. */
-export function packedDrawing(encoded: string): Drawing {
-  const drawing = {} as Drawing;
-  Object.defineProperty(drawing, 'rows', {
-    enumerable: true,
-    configurable: true,
-    get() {
-      return packedRows(encoded);
-    },
-  });
-  PACKED.set(drawing, encoded);
-  return drawing;
+/** Build the `Frame` list for one packed action.  Every drawing is an ordinary
+ *  `Drawing` whose `rows` materializes on read; `spriteFor` takes the fast path. */
+export function packedFrames(encoded: readonly string[]): Frame[] {
+  const cursor = { index: -1, px: new Uint8Array(0) };
+  const frames = new Array<Frame>(encoded.length);
+  for (let index = 0; index < encoded.length; index++) {
+    const entry: PackedEntry = { encoded, cursor, index };
+    const drawing = {} as Drawing;
+    Object.defineProperty(drawing, 'rows', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        return rowsFromIndices(decodeFrame(entry));
+      },
+    });
+    PACKED.set(drawing, entry);
+    frames[index] = { art: drawing };
+  }
+  return frames;
 }
 
 function parseProp(prop: Prop): NonNullable<Sprite['prop']> {
@@ -186,10 +243,10 @@ function parseProp(prop: Prop): NonNullable<Sprite['prop']> {
 /** Parse one face into a flat sprite. */
 export function parseSprite(source: PixelSource): Sprite {
   const packed = PACKED.get(source as object);
-  const { w, h, px } = packed === undefined
+  const parsed = packed === undefined
     ? parseRows(source.rows)
-    : { w: FACE.size, h: FACE.size, px: unpackIndices(packed, FACE.size) };
-  const sprite: Sprite = { w, h, px, dx: source.dx || 0, dy: source.dy || 0 };
+    : { w: FACE.size, h: FACE.size, px: decodeFrame(packed).slice() };
+  const sprite: Sprite = { ...parsed, dx: source.dx || 0, dy: source.dy || 0 };
   if (source.prop) sprite.prop = parseProp(source.prop);
   return sprite;
 }

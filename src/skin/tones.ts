@@ -4,8 +4,8 @@
 // 一个动作属于哪一路口气。台词池按它收窄候选：正在播的动作音区为 T 时，优先只在 T
 // 的台词里抽；T 交为空则退回整池；动作没有标签则不筛。
 //
-// 这是一张**侧表**，不是 catalog.ts 的字段：artwork 是 24 MB 冻结数据，音区是策略不是
-// 素材，放这里才能 review、能整体替换。全部 106 个动作都有分档。
+// 这是一张**侧表**，不是 catalog.ts 的字段：artwork 是 37 MB 冻结数据，音区是策略不是
+// 素材，放这里才能 review、能整体替换。全部 107 个动作都有分档。
 
 import type { Tone } from '../behavior/vocabulary.ts';
 
@@ -107,7 +107,7 @@ export const ACTION_TONES: Record<string, Record<string, Tone>> = {
     "pingkong-shenghua": 'formal',
     "bian-gezi": 'formal',
     "xiaofudu-yuandi-360du-xuanzhuan-zhanshi": 'formal',
-    // worry (14)
+    // worry (15)
     "shu-jin-zhou-mei": 'worry',
     "wu-shitou": 'worry',
     "beixiayitiao-zhamao": 'worry',
@@ -122,5 +122,6 @@ export const ACTION_TONES: Record<string, Record<string, Tone>> = {
     "da-keshui-bei-jingxing": 'worry',
     "touchi-lingshi-bei-zhuazhu": 'worry',
     "dianji-huiying-haixiu-jingya": 'worry',
+    "yuandi-shuai-dao-pa-di": 'worry',
   },
 };

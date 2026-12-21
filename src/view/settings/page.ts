@@ -46,7 +46,7 @@ export function SettingsPage(props: { t?: Translator } | null) {
   const selected = library.find((a) => a.id === actionId) || library[0] || null;
 
   // How many actions each state plays — computed ONCE per library, not once per
-  // row.  This used to be `library.filter(...)` inside `stateRow`, i.e. 24 × 106
+  // row.  This used to be `library.filter(...)` inside `stateRow`, i.e. 24 × 107
   // `includes` on every render of the Workshop, and the profile showed it as the
   // single biggest plugin frame in the whole assignment flow.
   const playsByName = React.useMemo(() => {

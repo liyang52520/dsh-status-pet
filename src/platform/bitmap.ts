@@ -9,7 +9,7 @@
 // sprites they describe".  They do not: the sprites come from the FROZEN catalog
 // (src/skin/catalog.ts), which the module holds for the life of the page, so a
 // WeakMap never releases anything a page has ever drawn.  Measured over the
-// shipped catalog: 2108 frames × 128×128 × 4 B = 135 MB of offscreen canvases,
+// shipped catalog: 6295 frames × 128×128 × 4 B = 412 MB of offscreen canvases,
 // all resident.  Filling one bitmap costs ~22 µs (perf probe), so dropping one is
 // essentially free — which is exactly what a byte budget is for.
 //
@@ -27,7 +27,7 @@ import type { Sprite } from '../skin/model.ts';
 import { drawSprite } from './raster.ts';
 
 /** Default resident budget for pre-rendered sprites: 8 MB ≈ 128 frames of the
- *  128×128 face (64 KB each), against 135 MB for the whole frozen catalog.  That
+ *  128×128 face (64 KB each), against 402 MB for the whole frozen catalog.  That
  *  covers any live loop with room to spare while bounding the pathological case. */
 export const BITMAP_BUDGET_BYTES = 8 * 1024 * 1024;
 

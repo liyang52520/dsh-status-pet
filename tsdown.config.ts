@@ -38,9 +38,9 @@ export default defineConfig([
   // low-end machine pays before the dock can even mount.  Minifying shrinks the
   // shipped bytes (~250 kB expected) and, measured, costs the build ~6 ms.
   { ...shared, name: 'client', entry: { client: 'src/index.ts' } },
-  // The artwork CHUNK: deliberately NOT minified.  It is ~24 MB of packed frame
-  // data (`CATALOG`, base64 RLE frames + a tiny decoder) already fetched on
+  // The artwork CHUNK: deliberately NOT minified.  It is ~37 MB of packed frame
+  // data (`CATALOG`, base64 frame sequences + a tiny decoder) already fetched on
   // demand after the first paint — the minifier cannot shrink base64, and
-  // running it over 24 MB only makes the build crawl.
+  // running it over 37 MB only makes the build crawl.
   { ...shared, name: 'artwork', entry: { 'client.artwork': 'src/artwork.ts' }, minify: false },
 ]);

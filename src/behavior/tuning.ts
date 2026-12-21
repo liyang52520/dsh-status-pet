@@ -16,20 +16,14 @@ export const TUNING = {
    */
   stateMinDwellMs: 150,
   /**
-   * 一个动作连演多少遍（乐句）才换下一个。 一遍就是一次完整的 ping-pong
-   * 表演（见 player/phrase.ts），20 帧后约 5.1–8.0 s —— 一遍本身就是完整表演，
-   * 所以至少演 1 遍，再按 `playJitter` 随机多演 1 遍（50%），一个动作约 5–16 s。
-   * 比旧的逐循环重掷从容，又不会把一个动作拖到十几秒。
+   * 一个动作连演多少遍（乐句）才换下一个。 一遍就是按源 GIF 原速正向完整演完
+   * 一轮（见 player/phrase.ts）：内置 10 s 动作约 10 s，短动作约 4.9 s。
+   * 所以至少演 1 遍，再按 `playJitter` 随机多演 1 遍（50%），一个动作约
+   * 10–20 s（短动作 4.9–9.8 s）。
    */
   minPlays: 1,
   /** 最多再随机多演几遍，节奏才不机械。 */
   playJitter: 1,
-  /** 一段乐句把最高点（正序最后一帧）多停多久，占该帧时长的比例。 */
-  phrasePeakHold: 0.15,
-  /** 回程每一帧的时长占正序该帧的比例：回去比去的时候稍慢，像收势。 */
-  phraseReturnRate: 0.8,
-  /** 乐句最后落回中性帧后，再停留多久（ms）才进入「两拍之间」的停顿。 */
-  phraseNeutralMs: 180,
   /** 两个动作之间的中性停顿（ms，含端点）。 她站在那儿呼吸，而不是立刻切。 */
   phraseRestMs: [320, 1000] as const,
   /**
@@ -38,17 +32,19 @@ export const TUNING = {
    * 紧急状态（等你回答 / 出错 / 被摸）不受这条约束。
    */
   stateSettleMs: 240,
-  /** 普通状态切换前，退场时每一帧的时长（ms）。 从当前姿势逐帧倒回中性帧。 */
+  /** 普通状态切换前，退场时每一步的时长（ms）。 从当前姿势倒回中性帧。 */
   outroStepMs: 140,
   /** 紧急状态退场更快，但仍有退场动作，不做硬切。 */
   urgentOutroStepMs: 80,
+  /** 退场最多倒几步：60 帧动作按等距抽样倒回，最慢约 12×140 ms，不会拖 8 秒。 */
+  outroMaxSteps: 12,
   /** 近期不重复的动作数：在这个窗口里的动作不会再被抽到（有别的可选时）。 */
   actionRecentWindow: 8,
   /** 同一音区的场景持续几个动作（含端点）。 场景把相邻动作串成一个主题。 */
   sceneActions: [3, 5] as const,
   /**
    * How long one speech line is held before the player draws the state's next
-   * one.  Deliberately its own knob: an animation cycle is 2.8–4.4 s and text
+   * one.  Deliberately its own knob: a native animation loop is ~10 s and text
    * that fast cannot be read.  A state CHANGE and a change of the facts
    * signature (a new tool, unread flipping) bypass the dwell.
    */

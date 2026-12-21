@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { CLOUD_BAND, GAME, OBSTACLE_SIZE, starTop } from '../src/game/engine.ts';
 import { DIGIT_H, STAR_SIZE } from '../src/game/art.ts';
 import { startGame } from '../src/platform/game.ts';
+import { heroFor } from '../src/game/hero.ts';
 import type { GamePhase } from '../src/game/engine.ts';
 import { installCatalog } from '../src/skin/registry.ts';
 import { CATALOG } from '../src/skin/catalog.ts';
@@ -190,6 +191,17 @@ class FakeContext {
       }
     }
   }
+}
+
+/** 整块画布的指纹 —— 用来问「这一帧之后画面还变没变」（死亡动画、趴稳后不再重画）。 */
+function frameHash(canvas: FakeCanvas): string {
+  const px = canvas.ctx.pixels;
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < px.length; i++) {
+    h ^= px[i];
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16) + ':' + px.length;
 }
 
 /** 主角那一格墨的指纹 —— 只用来问「跑姿帧换没换」。 比「有墨」更细：原地跑时
@@ -435,6 +447,33 @@ test('最高分：撞死时报一次，而且只报破了的那次', (t) => {
     }
   }
   assert.ok(remains > 60, `撞死之后画面留着最后一帧（${remains} 个像素）`);
+});
+
+test('撞死之后：先演完摔倒趴地，再趴稳睡下去', (t) => {
+  const game = mount(t);
+  game.run(32);
+  game.handle.press();
+  game.run(16);
+  let guard = 0;
+  while (game.phase() === 'run' && guard++ < 4000) game.run(16);
+  assert.equal(game.phase(), 'over', '不跳就一定会撞死');
+
+  const hero = heroFor(HERO_ART!);
+  assert.ok(hero.death.length >= 2 && hero.deathMs > 0, '主角带着一整组死亡动画');
+  const atDeath = frameHash(game.canvas);
+
+  // 撞死那一刻画的是死亡动画第一帧；过一帧之后应该已经换成下一张（真的在动）。
+  game.run(hero.deathFrameMs + 16);
+  const falling = frameHash(game.canvas);
+  assert.notEqual(falling, atDeath, '撞死之后还在换帧（摔倒动画真的在演）');
+
+  // 整段动画演完之后停在最后一张趴姿，并且不再叫醒时钟（画面不再变）。
+  game.run(hero.deathMs + 200);
+  const settled = frameHash(game.canvas);
+  assert.notEqual(settled, falling, '演完已经趴稳，不是停在摔倒中段');
+  game.run(500);
+  assert.equal(frameHash(game.canvas), settled, '趴稳之后不再重画（时钟睡了）');
+  assert.equal(game.phase(), 'over', '动画演完也还是 over，等按键');
 });
 
 test('时间断层：暂停两秒回来，障碍不会瞬移过来撞死', (t) => {

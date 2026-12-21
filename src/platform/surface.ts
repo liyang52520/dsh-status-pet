@@ -4,7 +4,7 @@
 // Four rules keep the workspace cheap, and they are all about **not working**:
 //
 //   1. **Off-screen canvases are detached from the clock entirely.**  The
-//      Workshop mounts 200+ canvases at once (106 library rows, the picker); almost none of them are in the viewport.  `watchVisibility`
+//      Workshop mounts 200+ canvases at once (107 library rows, the picker); almost none of them are in the viewport.  `watchVisibility`
 //      (platform/visibility.ts) attaches this surface to the shared clock only
 //      while its canvas is inside the viewport plus a warm-up margin, so a
 //      hidden row costs nothing at all — not even a call.
@@ -309,7 +309,7 @@ export function startSurface(
     const bh = bitmap ? bitmap.height : frame.sprite.h * scale;
 
     // 只清「上一次画上去的那块」和「这一次要画的那块」——精确的脏矩形，不是整幅。
-    // 冻结 catalog 里没有任何一帧用到 dx/dy 也没有 prop（2108/2108 实测），所以这里
+    // 冻结 catalog 里没有任何一帧用到 dx/dy 也没有 prop（6295/6295 实测），所以这里
     // 的矩形就是位图矩形本身；`drawSprite` 的 prop 路径也画在同一张位图里。
     if (drawnW > 0 && drawnH > 0) ctx.clearRect(drawnDx, drawnDy, drawnW, drawnH);
     if (drawnDx !== dx || drawnDy !== dy || drawnW !== bw || drawnH !== bh) {

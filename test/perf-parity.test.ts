@@ -1,7 +1,7 @@
 // 独立验证：真实 catalog 上的逐帧 parity + 真实 surface 的端到端像素。
 //
 // perf/README.md 量的是「省了多少」；clock.test.ts 量的是「合成动画上的三趟时间线」。
-// 这个文件量的是剩下那一半、而且是最要命的那一半：**用真实的 106 个动作 / 2108 帧 /
+// 这个文件量的是剩下那一半、而且是最要命的那一半：**用真实的 107 个动作 / 6295 帧 /
 // 24 个状态**，把「旧策略（每 vsync 调一次）」与「限期策略（ticker 报到点才醒）」放在
 // 同一个假时钟上跑 60 虚拟秒，逐帧比对画出来的东西。
 //
@@ -11,7 +11,7 @@
 //   2. 端到端：真实 platform/clock.ts + player/scheduler.ts + platform/surface.ts +
 //      platform/bitmap.ts 跑在同一台假宿主上，画出的**像素哈希**与时刻序列必须和
 //      参考驱动逐帧相同 —— 这一步把「模拟 surface 是否忠实」这件事也钉住了。
-//   3. raster 像素不变性：catalog 全量 2108 帧，spriteBitmap 产出的 RGBA 与一份独立
+//   3. raster 像素不变性：catalog 全量 6295 帧，spriteBitmap 产出的 RGBA 与一份独立
 //      推导（sprite.px + palette）逐字节相同。
 //
 // 不重复 clock.test.ts 的强断言；这里刻意用**浮点** vsync 网格（1000/60），因为真实
@@ -141,7 +141,7 @@ function firstDifference(a: Drive, b: Drive): string | null {
       return `第 ${i} 帧不同：old sprite@${x.t} vs new sprite@${y.t}`;
     }
   }
-  // 20 帧/动作之后 60 秒里会有几百次换帧：旧循环每发现一次边界就晚 0~vsync，
+  // 60 帧原速动作之后 60 秒里会有几百次换帧：旧循环每发现一次边界就晚 0~vsync，
   // 累积的漂移会让它在窗口末尾少演几帧（实测最多 ~1%），所以允许 2% 的帧数差；
   // 画面**顺序**仍然必须逐帧一致。
   const slack = Math.max(2, Math.ceil(Math.max(a.paints.length, b.paints.length) * 0.02));
@@ -176,10 +176,10 @@ test('唤醒数：限期时钟每帧只醒一次，且远少于每帧策略（60
       newDrive.wakes <= newDrive.paints.length + slack,
       `${state}: ${newDrive.wakes} 次唤醒 vs ${newDrive.paints.length} 次重绘`,
     );
-    // 20 帧/动作把真实重绘密度抬到 5–15 fps，60Hz 空转最多只能降这么多；
-    // 钉住的是「不为画面变化之外的时间醒着」（实测 4.2–8.5 倍）。
+    // 60 帧原速动作把真实重绘密度抬到约 6 fps，60Hz 空转最多只能降这么多；
+    // 钉住的是「不为画面变化之外的时间醒着」（实测约 9.6 倍）。
     assert.ok(
-      newDrive.wakes * 3 < oldDrive.wakes,
+      newDrive.wakes * 5 < oldDrive.wakes,
       `${state}: 唤醒只降到 ${newDrive.wakes}（旧 ${oldDrive.wakes}）`,
     );
   }
@@ -197,7 +197,7 @@ test('长 cycle（idle/sleep）：旧循环被 60Hz 网格拖慢，限期时钟�
       `${state}: 限期时钟只换了 ${newDrive.wraps} 个动作，旧循环 ${oldDrive.wraps} 个`,
     );
   }
-  // idle（乐句 ~5–6s，连演 1–2 遍）与 sleep 必须真的换过几个动作，否则断言是空的。
+  // idle（乐句 ~10s，连演 1–2 遍）与 sleep 必须真的换过几个动作，否则断言是空的。
   for (const state of ['idle', 'sleep'] as StateName[]) {
     assert.ok(driveOld(state, false, SEED).wraps >= 4, `${state} 的动作样本太少`);
   }
@@ -312,7 +312,7 @@ test('端到端：真实 surface 画出的像素与时刻 = 参考驱动（模�
 // raster 像素不变性：catalog 全量
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('渲染像素：catalog 全量 2108 帧，位图 RGBA 与独立推导逐字节一致', () => {
+test('渲染像素：catalog 全量 6295 帧，位图 RGBA 与独立推导逐字节一致', () => {
   const dom = installFakeDom();
   try {
     const artwork = CATALOG['whale-chan'];
@@ -351,7 +351,7 @@ test('渲染像素：catalog 全量 2108 帧，位图 RGBA 与独立推导逐字
         assert.equal(bad, -1, `${action.id}: 第 ${bad} 字节不同（actual ${img.data[bad]} vs expected ${expected[bad]}）`);
       }
     }
-    assert.equal(frames, 2108, 'catalog 帧数变了');
+    assert.equal(frames, 6295, 'catalog 帧数变了');
   } finally {
     dom.uninstall();
     resetBitmapCache();

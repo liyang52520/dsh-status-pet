@@ -489,8 +489,8 @@ test('nextChangeMs: a multi-frame animation asks for exactly the next key bounda
   const playback = createPlayback(0);
   const result = {} as TickResult;
 
-  // 乐句 keys [0,1,2,1,0] 的边界：100 / 300 / 645 / 805 / 1065。
-  const checks: [number, number][] = [[0, 100], [50, 50], [100, 200], [299, 1], [300, 345], [599, 46]];
+  // 乐句是正向一遍 keys [0,1,2]，边界：100 / 300 / 600。
+  const checks: [number, number][] = [[0, 100], [50, 50], [100, 200], [299, 1], [300, 300], [599, 1]];
   for (const [now, expected] of checks) {
     const r = stepPlayback(inputFor(animations, 'idle', now), playback, result);
     assert.equal(Math.round(r.nextChangeMs), expected, `at ${now}ms`);
@@ -502,15 +502,15 @@ test('nextChangeMs: a one-frame animation wakes at the phrase end, never later',
   const playback = createPlayback(0);
   const result = {} as TickResult;
   const first = stepPlayback(inputFor(animations, 'sleep', 0), playback, result).nextChangeMs;
-  assert.equal(first, 680, 'the phrase total: 500 ms frame + 180 ms neutral beat');
+  assert.equal(first, 500, 'one forward play at the frame\'s own duration: 500 ms');
   const again = stepPlayback(inputFor(animations, 'sleep', 100), playback, result).nextChangeMs;
-  assert.equal(again, 580, 'the deadline is absolute, not re-based on every ask');
+  assert.equal(again, 400, 'the deadline is absolute, not re-based on every ask');
 });
 
 test('nextChangeMs: a zero-length frame still has a (short) phrase — never a spin', () => {
   const playback = createPlayback(0);
   const r = stepPlayback(inputFor([animation([0], 'zero')], 'idle', 0), playback, {} as TickResult);
-  assert.equal(r.nextChangeMs, 196, '16 ms minimum frame + 180 ms neutral beat');
+  assert.equal(r.nextChangeMs, 16, '16 ms minimum frame');
   assert.ok(r.nextChangeMs > 0, 'a positive deadline is what keeps the scheduler from busy-looping');
 });
 
