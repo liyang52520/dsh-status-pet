@@ -203,7 +203,13 @@ test('布景：云整朵装在 CLOUD_BAND 里，山脊踩在 GAME.floor 上', ()
     assert.ok(Math.abs(top(0) - top(w - 1)) <= 1, '山 ' + i + ' 的接缝断开了一格');
     // 底边是一整条实心的 —— 山是从地里长出来的，不是悬空的。
     assert.ok(!hill.rows[hill.rows.length - 1].includes('.'), '山 ' + i + ' 的底边不实');
+    // 横向真的在走：一整块 / 周期 ≥ 2 px/s，否则一局下来山看着是静止的。
+    const speed = hill.rows[0].length / (hill.ms / 1000);
+    assert.ok(speed >= 2, '山 ' + i + ' 走得太慢（' + speed.toFixed(2) + ' px/s），看着像没动');
   }
+  // 近山比远山快（视差层次）。
+  const hillSpeed = (i: number): number => SKY_HILLS[i].rows[0].length / (SKY_HILLS[i].ms / 1000);
+  assert.ok(hillSpeed(1) > hillSpeed(0), '近山应当比远山走得快');
 });
 
 test('SVG：像素行烘出来的图，宽高和墨都和 ASCII 对得上', () => {
@@ -249,6 +255,11 @@ test('CSS：天空的动画只碰 transform / opacity，减少动态时全部关
   assert.ok(css.includes('.status-pet-tama-sky{'), '天空那层没进 THEME');
   assert.ok(css.includes('.status-pet-sky-orb{'), '太阳/月亮的规则没进 THEME');
   assert.ok(css.includes('.status-pet-sky-hill{'), '山脊的规则没进 THEME');
+  // 山脊整层停在原地（不是跳回起点）；游戏页整层天空隐藏（原版关卡自带布景）。
+  const hillRule = css.match(/\.status-pet-sky-hill\{[^}]+\}/)?.[0] || '';
+  assert.ok(hillRule.includes('animation-play-state:paused'), '山脊不该动');
+  assert.ok(css.includes('.status-pet-tama-stage.game .status-pet-tama-sky{display:none;}'),
+    '游戏页没有把宠物页天空整层隐藏');
   assert.ok(css.includes('.status-pet-sky-cloud{'), '云的规则没进 THEME');
   // 云影盖在 orb 上：一块按整块屏高度铺的液晶底色 + 云剪影当 mask。
   assert.ok(css.includes('.status-pet-sky-cloud-veil{'), '云影的规则没进 THEME');
@@ -265,12 +276,12 @@ test('CSS：天空的动画只碰 transform / opacity，减少动态时全部关
   // 鸟已经撤掉：不该再有鸟的规则/图。
   assert.ok(!css.includes('status-pet-sky-bird'), '鸟的规则还在');
   assert.ok(!css.includes('statusPetSkyFlap'), '鸟的扇翅关键帧还在');
-  // 游戏页的天必须和宠物页**一模一样**：同一层、同一份动画、同一个亮度。
-  // 不许有只对游戏页生效的改淡/隐藏规则 —— 那会让翻页时云"消失/停下/跳一下"。
-  assert.ok(!css.includes('.status-pet-tama-stage.game .status-pet-tama-sky'),
-    '游戏页不该把天空调淡');
+  // 游戏页换了整张 super_mario 关卡（自带云/山/灌木），宠物页那层天空整层收起来；
+  // 不要单独藏某个云/太阳，否则翻回宠物页会看着不完整。
+  assert.ok(css.includes('.status-pet-tama-stage.game .status-pet-tama-sky{display:none;}'),
+    '游戏页该把宠物页的天空整层收起来');
   assert.ok(!css.includes('.status-pet-tama-stage.game .status-pet-sky-'),
-    '游戏页不该藏起天空的云');
+    '游戏页不该单独藏起天空里的某几样');
   // 信息页调淡，而且必须把游戏页摘出去（两页都带 `.info` 这个 class）。
   assert.ok(css.includes('.status-pet-tama-stage.info:not(.game) .status-pet-tama-sky'),
     '信息页的调淡把游戏页也一起压暗了');

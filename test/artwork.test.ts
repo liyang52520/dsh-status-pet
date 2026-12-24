@@ -230,6 +230,19 @@ test('resolution is memoized by artwork identity', () => {
   assert.equal(resolveActionSkin(art, 'x', 'no-such-action'), null);
 });
 
+test('resolveActionSkin: loop is opt-in and memoized separately', () => {
+  const art = CATALOG[BUILTIN_SKINS[0]];
+  const action = art.actions[0].id;
+  const plain = resolveActionSkin(art, 'x', action);
+  const looped = resolveActionSkin(art, 'x', action, true);
+  assert.ok(plain && looped);
+  assert.notEqual(plain, looped, 'looping and non-looping previews are different objects');
+  assert.equal(plain!.states.idle.animations[0].loop, undefined);
+  assert.equal(looped!.states.idle.animations[0].loop, true);
+  assert.equal(resolveActionSkin(art, 'x', action), plain);
+  assert.equal(resolveActionSkin(art, 'x', action, true), looped);
+});
+
 test('a blank skin is always renderable (what the dock shows before the chunk lands)', () => {
   const blank = blankSkin('whatever');
   for (const state of STATE_NAMES) assert.ok(blank.states[state].animations.length > 0);

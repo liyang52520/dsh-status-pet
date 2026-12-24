@@ -39,7 +39,7 @@ export type SkinSource =
   | { kind: 'active' }
   | { kind: 'best' }
   | { kind: 'skin'; name: string }
-  | { kind: 'action'; skin: string; actionId: string };
+  | { kind: 'action'; skin: string; actionId: string; loop?: boolean };
 
 /** The live read for one source.  A source whose kind and fields disagree resolves
  *  to `null`, which is a blank canvas with no error to show for it — so the mapping
@@ -53,7 +53,7 @@ export function resolveSource(source: SkinSource): () => ResolvedSkin | null {
     case 'skin':
       return () => skinFor(source.name);
     case 'action':
-      return () => actionSkinFor(source.skin, source.actionId);
+      return () => actionSkinFor(source.skin, source.actionId, source.loop === true);
   }
 }
 
@@ -66,7 +66,7 @@ export function resolveSource(source: SkinSource): () => ResolvedSkin | null {
 export function sourceKeyOf(source: SkinSource): string {
   switch (source.kind) {
     case 'action':
-      return 'a\u0000' + source.skin + '\u0000' + source.actionId;
+      return 'a\u0000' + source.skin + '\u0000' + source.actionId + (source.loop ? '\u0000loop' : '');
     case 'skin':
       return 's\u0000' + source.name;
     default:

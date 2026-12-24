@@ -288,8 +288,17 @@ function startPhrase(p: PlaybackState, now: number): boolean {
   return true;
 }
 
-/** 乐句演完了：要么再演一遍，要么在停顿后挑新动作。 */
+/** 乐句演完了：要么再演一遍，要么在停顿后挑新动作。 标记了 `loop` 的动作（走路时
+ *  那组迈步循环）首尾相接立刻接回第 0 帧，不经过中性停顿 —— 人还在位移，停一拍
+ *  就是原地滑行。 */
 function endPhrase(p: PlaybackState, input: TickInput, now: number): void {
+  const animation = currentAnimation(p);
+  if (animation && animation.loop) {
+    p.phrase = phraseOf(animation);
+    p.phraseStart = now;
+    p.mode = 'play';
+    return;
+  }
   if (p.playsRemaining > 0) p.playsRemaining--;
   else p.needAction = true;
 

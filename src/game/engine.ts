@@ -1,602 +1,656 @@
-// 跳障碍 —— 弹窗里那颗 C 键真的是一局游戏，这是它的**全部规则**。
+// 弹窗里 C 键那局游戏 —— **super_mario 手工复刻的直接移植**。
 //
-// 纯模块：没有 DOM、没有 canvas、没有定时器、没有 Math.random —— 随机源从 `state`
-// 里来，时间从入参来。 于是「跳一次能跳多高」「两个仙人掌之间来不来得及落地」
-// 「同一个种子跑出同一串障碍」这些事情可以直接喂给测试（test/game.test.ts），
-// 而不需要一个浏览器。
+// 关卡地图、坐标系、24 fps 整数物理、碰撞判定、从下面顶砖块的弹跳序列，全都照
+// /Users/liyang/Projects/super_mario 的 C++ 源码（mainscene.cpp / mario.cpp /
+// collision.cpp / brick_1x1.cpp / map.cpp）逐条搬过来，不改规则：
 //
-// 坐标系是**逻辑像素**：高度固定（`GAME.h`，就是液晶里那块舞台的 CSS 高度），宽度由
-// 调用方量出来。 于是屏幕上的一个 CSS px 就是一个逻辑像素，不需要缩放，
-// `image-rendering: pixelated` 也不会露馅。 地面在 `floor` 那一行，她站在上面。
+//   · 世界 208×13 格，一格 64×56（原版 GRID_WIDTH/GRID_HEIGHT），视野 1024×728。
+//   · 主角碰撞盒 56×56，出生在 (2*64, 10*56)；向右加速度 2、摩擦 1（最高速时 2）、
+//     最高速 20、起跳 -50、重力 5，单位都是「原版世界像素 / 帧」，24 fps。
+//   · 碰撞用原版的方向位（左右看水平投影、上下看垂直投影），移动是一像素一步的循环。
+//   · 实心集合：block / brick / brickSecret / secretbox / floor / tube。
+//   · 只有 brick_1x1 有 trigger：从下面被顶到时播 13 帧弹跳序列
+//     {-11,-5,0,4,6,6,4,3,-1,-1,-3,-2,0}；问号箱（secretbox）与普通砖都只是实心块。
+//   · 镜头：主角与 viewX 的距离超过 6 格（384 px）时把 viewX 拉过去。
 //
-// 只有一颗按钮：跳。 障碍是仙人掌（矮 / 高 / 双株 / 三株），速度随里程上涨但有上限；
-// 两个障碍之间的间距随速度变宽，保证「落地之后还来得及再跳一次」—— 这一条是
-// **不变量**，测试直接拿 GAME 的旋钮把它算出来，而不是靠手感。
+// 唯一的“外围”处理：原版没有边界（掉出世界会一直往下掉），这里掉出视野下方就把
+// 主角放回出生点（经典马里奥掉坑重来）；除此之外没有分数、没有生命、没有过关 ——
+// 原版没有这些东西，这里也不加。
 //
-// 一颗键要做出两层选择：**什么时候跳**之外，还有**空中要不要回旋**。 起跳后下落
-// 到半程以下再按一次，会有一记较弱的回旋（一次滞空只能用一次），够把已经落错的
-// 跳线救回最高的那一点，但不会把顶点抬出画布，也不能无限滞空。
+// 主角的**身体**换成鲸鱼娘：这里只保留原版的动作名（stand/run0/run1/run2/jump/brake）
+// 与朝向，具体用皮肤的哪一帧由驱动 game/hero.ts 决定。
 //
-// 挂在仙人掌顶点上的**星星**是这局唯一的额外得分：只有跳得够高、时机够准才吃得到。
-// 连续吃到会加连击（最高 ×5），漏掉一颗就清零；它是纯加分，不改变碰撞，也不替玩家
-// 消灾 —— 风险仍然在「跳得够不够好」上。
-//
-// 还有第二条不变量，比第一条更要命：**跳得起来就得跳得过去**。 它不是一个"间距"问题，
-// 而是一个时间窗口问题 —— 障碍从「主角的右边缘」到「整个离开主角」要花
-// `(playerW + 障碍宽) / 速度` 秒，这整段时间里主角的盒子必须一直高过障碍顶部。
-// 两者一减就是玩家的容差。 这个窗口曾经是**负的**：旧的恐龙是 18 px 高、能跳 19 px，
-// 换成 25 px 高的鲸鱼娘、场地还是 44 px 之后，一株仙人掌都过不去 —— 而当时的测试只
-// 验了第一条不变量，于是全绿。 `test/game.test.ts` 现在把窗口本身钉住了。
-//
-// 和 behavior/roam.ts 一样：`step` 原地改 state，结果写进调用方给的对象（一帧不分配）；
-// `dt` 从**上一次推进的时刻**算，并且有上限 —— 后台标签页回来时 `now` 可能一下跳几秒，
-// 不钳住障碍就会瞬移过来直接撞死。
+// 纯模块：无 DOM / 画布 / 定时器 / 随机源，时刻由调用方给，规则可以直接喂测试。
 
-import { CACTUS_ART, CACTUS_SIZE, STAR_SIZE } from './art.ts';
-import type { CactusKind } from './art.ts';
+import type { OriginalKind } from './assets.ts';
+import { ORIGINAL_SPRITES } from './assets.ts';
+import { MAP_TEXT } from './map.ts';
 
-/** 游戏的旋钮。 和 ROAM 一样是玩具自己的事，不进 behavior/tuning.ts。 */
 export const GAME = {
-  /** 还没量到舞台宽度时用的兜底宽度。 真实宽度由驱动量出来写进 state ——
-   *  舞台的 CSS 宽是 `POPUP_LINE_W`（一个 CSS 表达式，不是一个数），所以这里只能是
-   *  "一个说得过去的默认值"，不能假装和它对得上。 */
+  // ── 弹窗舞台的兼容几何（天空层 / theme.ts 还在读这三个数） ────────────────
   w: 120,
-  /** 逻辑高度 = 液晶舞台的 CSS 高度。 **单一来源**：theme.ts 的 `.status-pet-tama-stage`
-   *  直接读这个数写 CSS，两边写两遍就会在改面板比例时悄悄错开（游戏画布会露出舞台
-   *  底下的绿色，或者被裁掉一截）。
-   *
-   *  **75 px 是被布景逼出来的，不是被面板逼出来的。** 早先这里是 59（一块 1:1 的
-   *  131 × 131 面板刚好装下），但主角是 25 px 高的鲸鱼娘本人：59 − 25 = 34 px 的天空
-   *  要同时装下"和人对得上比例的仙人掌"（12–15 px）、"跳得过最高的那株"（要抬 13 px
-   *  以上）和"她自己的脑袋" —— 装不下，于是仙人掌只能画成 7 px，小得像远处的草。
-   *  加高到 75 之后：她站的地方离上沿 47 px，一次跳跃 30 px，头顶还剩 17 px。
-   *
-   *  它同时还是面板高度里最大的一块，所以改它**等于改面板形状** —— 宽度（`lineW`）必须
-   *  跟着配对，`popupSize().w === popupSize().h` 这条断言就是那道门（`test/game.test.ts`）。
-   *  75 + 120 宽的 1:1 面板现在是 147 × 147。 */
   h: 75,
-  /** 地面点线所在的行；她的脚底就是这一行。 离底边 3 px —— 那 3 px 是地面点线自己的
-   *  高度（`theme.ts` 的 `bottom:2px;height:2px`），地面线踩在她脚下而不是穿过脚。 */
   floor: 72,
-  /** 再窄就没法玩了：跳过障碍要有一段反应距离。 */
-  minW: 64,
-
-  /** 玩家盒子：x 固定，只有 y 在跳跃中变化。
-   *
-   *  这是**鲸鱼娘本人**的盒子，不是一只恐龙的。 她的画布是 128 的全身像按 1/4 缩
-   *  （LCD_ZOOM），也就是 32 px；`game/hero.ts` 量出来她实际占 84 × 101 sprite px
-   *  = **21 × 25.25 CSS px**，盒子就取 21 × 25（少的 0.25 是她的脚后跟）。
-   *  两个数都不许随便改：`test/game.test.ts` 拿 `heroScreenSize()` 和它们对账，
-   *  差值超过 1 px 就红 —— 美术换了盒子没跟上，那是"看着过去了却撞死"的来源。 */
-  playerX: 8,
+  minW: 90,
   playerW: 21,
   playerH: 25,
 
-  /** 重力（px/s²）与起跳初速度（px/s，向上）。
-   *
-   *  最高点 **30 px**、滞空 **0.75 s**。 这两个数是从「跳得过去」反推的：最高的仙人掌
-   *  16 px，盒底要抬到 14 px 以上才过得去；滞空越长，玩家按早按晚都还有救。
-   *
-   *  为什么不是更高：她的盒子 25 px，地面在 72 行，抬 30 px 之后头顶还剩 17 px 的
-   *  天空 —— 这一局的天花板是**场地高度**，不是想象力（`test/game.test.ts` 把最高点
-   *  的头皮钉在画布内）。
-   *
-   *  为什么这么"飘"（0.75 s 滞空）：容差 = 滞空 − 穿过去的时间，滞空直接就是玩家的
-   *  反应时间。 用重力换滞空，跳起来的手感反而更松。 仙人掌变大之后穿过去的时间变长了
-   *  （三株的 `cluster` 要 0.45 s），所以滞空也跟着放宽了一点。 */
-  gravity: 420,
-  jumpV: 158,
-
-  /** 起跑速度、最高速度（px/s），以及每 100 **跑程分**加速多少。
-   *
-   *  起跑 100 px/s ≈ 4.8 个身位每秒，是"跑起来"而不是"飘过去"。 加速到 160 就封顶。
-   *  把 speedGain 从 16 收到 3：上一版三十来秒就封顶，之后一局再长也只有一种节奏；
-   *  现在 2000 跑程分才到顶（大约一分钟），每一段都还有"下一档"可以盼。 */
-  speed0: 100,
-  speedMax: 160,
-  speedGain: 3,
-
-  /** 每前进 1 px 记多少分（4 px 一分）。 */
-  scorePerPx: 0.25,
-
-  /** 障碍间距 = gapBase + 速度 × gapPerSpeed，再加 [0, gapExtra] 的随机。
-   *
-   *  下限的意义是"落地之后还来得及再跳"：滞空 0.75 s × 最高速 160 = 120 px，加上
-   *  最宽的障碍 26 px 和身位 21 px —— 所以 80 + 速度 × 0.62 在最坏情况下仍有富余
-   *  （160 px/s 时 179 px 对 167 px）。 上一版下限 198 px、随机再加 0–56 px，屏上
-   *  常常两秒多才来一株；现在间隔收到 1.1–1.5 s，但两条不变量都还留着。 */
-  gapBase: 80,
-  gapPerSpeed: 0.62,
-  gapExtra: 28,
-
-  /** 开局先跑这么远，第一个障碍才出现。 上一版是 150 px：一眨眼两秒多才看见第一株。
-   *  现在 70 px，开局不到一秒就从右边进来了，碰面仍在 1.6 s 左右，够看清、也够反应。 */
-  firstSpawnPx: 70,
-
-  /** 回旋的初速度（px/s，向上）。 只在下落了大半程之后允许，而且一次起跳只有一次。
-   *  它比首跳 158 弱：恢复的高度刚好不会超过原地起跳的顶点（`test/game.test.ts`
-   *  用模拟的一整个跳把它钉在画布内）。 */
-  airHopV: 116,
-
-  /** 星星：每次生成障碍时按概率在它正上方摆一颗；吃一颗从 1 连到 5，漏一颗清零。
-   *  单颗基础分 5，所以五连击的那颗是 25 分 —— 比多跑一百米还值，值得为它把跳按准。 */
-  starChance: 0.62,
-  starScore: 5,
-  starComboMax: 5,
-
-  /** 一帧最多推进多少毫秒（后台回来 / 首帧 dt 很大）。 */
+  // ── 原版世界（define.h / mario.h / mainscene.h） ─────────────────────────
+  viewW: 1024,
+  viewH: 728,
+  gridW: 64,
+  gridH: 56,
+  fps: 24,
+  stepMs: 1000 / 24,
+  frameMs: 42,
+  readyFrameMs: 70,
   maxStepMs: 64,
 
-  /** 跑起来时希望多久被叫醒一次（驱动层直接把它交给限期时钟）。 */
-  frameMs: 16,
-  /** 等开局的 ready 页也要一直跑：用慢一拍的唤醒（约 70 ms 一帧跑姿），
-   *  不是 60fps 重画整个舞台；`over` 仍然睡到下一次按键。 */
-  readyFrameMs: 70,
-
-  /** 碰撞盒的内缩：擦到边不算死，像素画里那半个像素的误差不该要命。
-   *
-   *  **横向只能收 1，两边都是。** 最窄的仙人掌 8 px 宽（主干 2 px，两边各一条 3 px
-   *  的手臂），收 2 就剩 4 px、收 3 就只剩 2 px，再收下去横向盒子会翻成负数 ——
-   *  翻负之后 AABB 永远不重叠，那一局就成了"跑不完也死不掉"。 这不是理论：加宽主角
-   *  时先把这里写成 3，`test/game.test.ts` 的碰撞用例当场红了。 */
-  hitInsetX: 1,
-  hitInsetY: 2,
-
-  /** 死了之后这么久才接受重开，免得同一下按键把新一局也点掉。 */
-  restartGuardMs: 400,
-
-  /** 最高分的上限：屏上只画五位，再大也画不出来。 */
-  bestMax: 99999,
+  runAcc: 2,
+  frictionAcc: 1,
+  maxSpeed: 20,
+  jumpSpeed: -50,
+  gravity: 5,
+  /** VIEW_MARIO_MAX_MARGIN = 6 * GRID_WIDTH */
+  cameraMargin: 6 * 64,
+  startX: 2 * 64,
+  startY: 10 * 56,
+  playerSize: 56,
+  /** 掉出视野下方这么远就把她放回出生点（原版没有这条；否则会无限下坠）。 */
+  fallMargin: 2 * 56,
+  /** 原版游戏循环的底色 RGB(147,144,254)。 */
+  skyColor: 'rgb(147,144,254)',
 } as const;
 
-export type GamePhase = 'ready' | 'run' | 'over';
+export const DIR_NONE = 0;
+export const DIR_LEFT = 1;
+export const DIR_RIGHT = 2;
+export const DIR_TOP = 4;
+export const DIR_BOTTOM = 8;
 
-/** 障碍的四种样子。 尺寸就是 art.ts 里那几组仙人掌的像素尺寸（同一类的每个变体
- *  共用一个盒子 —— 变化在剪影上，不在碰撞盒上）。 */
-export type ObstacleKind = CactusKind;
+export const DAMPING_SPEED_SEQUENCE: readonly number[] = [
+  -11, -5, 0, 4, 6, 6, 4, 3, -1, -1, -3, -2, 0,
+];
 
-export const OBSTACLE_SIZE: Record<ObstacleKind, { w: number; h: number }> = CACTUS_SIZE;
+const SOLID = new Set<OriginalKind>([
+  'floor',
+  'block',
+  'brick',
+  'brickSecret',
+  'question',
+  'tube2',
+  'tube3',
+  'tube4',
+]);
 
-/** 每一类障碍有几种画法（`art.ts` 的 `CACTUS_ART[kind].length`）。 引擎只在
- *  `[0, count)` 里挑一个下标，具体长什么样是驱动的事。 */
-export const OBSTACLE_VARIANTS: Record<ObstacleKind, number> = Object.fromEntries(
-  (Object.keys(CACTUS_ART) as ObstacleKind[]).map((kind) => [kind, CACTUS_ART[kind].length]),
-) as Record<ObstacleKind, number>;
+const MAP_NAMES: Record<string, OriginalKind> = {
+  floor_1x1: 'floor',
+  block_1x1: 'block',
+  brick_1x1: 'brick',
+  brick_secretbox_1x1: 'brickSecret',
+  secretbox_1x1: 'question',
+  tube_2x2: 'tube2',
+  tube_2x3: 'tube3',
+  tube_2x4: 'tube4',
+  cloud_3x2: 'cloud3',
+  cloud_4x2: 'cloud4',
+  cloud_5x2: 'cloud5',
+  hill_3x2: 'hill3',
+  hill_5x3: 'hill5',
+  bushes_3x1: 'bush3',
+  bushes_4x1: 'bush4',
+  bushes_5x1: 'bush5',
+  castle_5x5: 'castle',
+  flag_2x1: 'flag',
+  flagpole_1x9: 'flagpole',
+  greenball_1x1: 'greenball',
+};
 
-/** 云飘的那一条带子（上沿到上沿）：她**站着时头顶以上**的那半片天空。
- *
- *  两个边界都是从别处算出来的，不是两个手感数字：
- *
- *   · 上沿 4 给开局那两句提示留位置（它压在天空最上面 ~12px，自带绿底垫片，压在
- *     云上不碍事）。
- *   · 下沿是**她站着时的头顶**再留 6 px：云是背景，飘到她脸上就分不清谁在前。
- *     跳起来的时候她会从云前面掠过去 —— 那是正常的，云本来就在远处。
- *
- *  早先这里写的是「舞台高度的 30%」—— 舞台 59 px 时是 4..18，看着没问题；舞台长到
- *  75 之后比例一乘是 4..30，而那时整片天空才 47 px，云只用了上面一小条，底下全空。
- *  真正该量的不是"舞台有多高"，是"她的头顶在哪"。
- *
- *  云**不归引擎管**：天空是弹窗里那条一直在的 DOM 层（`view/dock/sky.ts`，布局在
- *  `game/sky.ts`），跨页共用同一份、不重置。 这条带子仍然是那片天空的边界 ——
- *  天空层的云必须整朵装在它里面（`test/sky.test.ts` 钉住）。 */
+export interface MapDef {
+  cols: number;
+  rows: number;
+  layers: number;
+  sprites: Array<{ kind: OriginalKind; tx: number; ty: number; layer: number }>;
+}
+
+/** 解析 map.ts 的原始文本（名字一行、`(x,y,z)` 一行）。 纯函数。 */
+export function parseMap(text: string = MAP_TEXT): MapDef {
+  const lines = text.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
+  const header = (lines[0] || '0,0,0').split(',').map((value) => Number(value.trim()));
+  const cols = Number.isFinite(header[0]) ? header[0] : 0;
+  const rows = Number.isFinite(header[1]) ? header[1] : 0;
+  const layers = Number.isFinite(header[2]) ? header[2] : 0;
+  const sprites: MapDef['sprites'] = [];
+  for (let i = 1; i + 1 < lines.length; i += 2) {
+    const kind = MAP_NAMES[lines[i]];
+    if (!kind) continue;
+    const re = /\((\d+),(\d+),(\d+)\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(lines[i + 1])) !== null) {
+      sprites.push({
+        kind,
+        tx: Number(match[1]),
+        ty: Number(match[2]),
+        layer: Number(match[3]),
+      });
+    }
+  }
+  return { cols, rows, layers, sprites };
+}
+
+export const MAP: MapDef = parseMap();
+export const WORLD_W = MAP.cols * GAME.gridW;
+export const WORLD_H = MAP.rows * GAME.gridH;
+
+/** 云飘的那条带子（宠物页天空层还在用）。 */
 export const CLOUD_BAND: readonly [number, number] = [
   4,
   Math.max(4, GAME.floor - GAME.playerH - 6),
 ];
 
-export interface Obstacle {
-  kind: ObstacleKind;
-  /** `CACTUS_ART[kind]` 里的下标 —— 同一类障碍的几种剪影。 */
-  variant: number;
-  /** 左边缘，px。 */
-  x: number;
-  w: number;
-  h: number;
+export interface Entity {
+  kind: OriginalKind;
+  width: number;
+  height: number;
+  globalX: number;
+  globalY: number;
+  vx: number;
+  vy: number;
+  isCollisionable: boolean;
+  collisionDirs: number;
+  /** 只有 brick_1x1 为真。 */
+  trigger: boolean;
+  bumpStatus: 'static' | 'damping';
+  bumpT: number;
+  layer: number;
+  col: number;
+  row: number;
+  order: number;
 }
 
-/** A collectible pearl-star.  Same left-edge world motion as an obstacle, separate
- *  from the obstacle array so missing one never affects collision. */
-export interface Star {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+export type MarioStatus = 'stand' | 'run' | 'brake' | 'jump';
+export type MarioAction = 'stand' | 'run0' | 'run1' | 'run2' | 'jump' | 'brake';
+
+export interface MarioState {
+  kind: 'mario';
+  width: number;
+  height: number;
+  globalX: number;
+  globalY: number;
+  vx: number;
+  vy: number;
+  isCollisionable: boolean;
+  collisionDirs: number;
+  status: MarioStatus;
+  action: MarioAction;
+  direction: 1 | -1;
+  isLeftKeyDown: boolean;
+  isRightKeyDown: boolean;
+  isSpaceKeyDown: boolean;
+  runAcc: number;
+  runFreqDevider: number;
 }
 
 export interface GameState {
-  phase: GamePhase;
-  /** 逻辑宽度，由驱动量出舞台宽度后写进来。 */
-  w: number;
-  /** 玩家盒子左上角的 y。 站在地上时 = floor − playerH。 */
-  y: number;
-  /** 竖直速度，px/s，向上为负。 */
-  vy: number;
-  onGround: boolean;
-  /** 当前前进速度，px/s。 */
-  speed: number;
-  /** 这一局一共跑了多远，px。 */
-  distance: number;
-  score: number;
-  /** 历史最高分（这一局破了就当场更新）。 */
-  best: number;
-  /** 还要跑多远才摆下一个障碍，px。 */
-  spawnIn: number;
-  obstacles: Obstacle[];
-  /** 星星和它们的落点：一跳一颗，碰到就加分；漏过主角左边就清连击。 */
-  stars: Star[];
-  /** 当前连击（0 = 没连上，1..starComboMax）。 */
-  streak: number;
-  /** 本局吃星累计的加分（已经并进 score）。 */
-  starBonus: number;
-  /** 这一次起跳的回旋还没用掉。 落地（或开局）恢复；普通起跳时不消耗。 */
-  hopReady: boolean;
-  /** 上一次推进的时刻，dt 从这里来。 */
+  width: number;
+  viewX: number;
+  time: number;
+  frame: number;
   at: number;
-  /** 死亡时刻（重开的冷却从这里算）。 */
-  diedAt: number;
-  /** 随机源。 注入是为了可测，也为了「同一个种子同一局」。 */
-  random: () => number;
+  acc: number;
+  sprites: Entity[];
+  player: MarioState;
 }
 
-/** 一帧的结果。 调用方复用它，所以 step 一帧不分配。 */
-export interface StepResult {
-  phase: GamePhase;
-  score: number;
-  best: number;
-  /** 这一帧撞死了。 */
-  died: boolean;
-  /** 这一帧落地了（画面上会扬一点土）。 */
-  landed: boolean;
-}
+export type Body = Entity | MarioState;
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
 
-/** [0,1) 的随机数 → [min, max)。 宿主给了个坏 random 也不会把障碍摆到屏幕外。 */
-function between(min: number, max: number, random: () => number): number {
-  const r = random();
-  const t = typeof r === 'number' && Number.isFinite(r) ? (r < 0 ? 0 : r > 1 ? 1 : r) : 0;
-  return min + (max - min) * t;
+function sign(n: number): number {
+  return n > 0 ? 1 : n < 0 ? -1 : 0;
 }
 
-/** 脏数据 → 干净的分数。 负数、小数、NaN、Infinity 一律当作没记过。 */
-export function sanitizeBest(raw: unknown): number {
-  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 0;
-  return clamp(Math.floor(raw), 0, GAME.bestMax);
-}
-
-/** 逻辑宽度也当输入来守：NaN / 太小 / 太大都不该让障碍摆到屏幕外去。 */
 export function sanitizeWidth(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return GAME.w;
   return clamp(Math.round(raw), GAME.minW, 4096);
 }
 
-/** 站在地面上的时候，玩家盒子左上角的 y。 */
-export function groundTop(): number {
-  return GAME.floor - GAME.playerH;
-}
-
-/** 某一局跑起来时该有的速度。 分数越高越快，封顶 speedMax。 */
-export function speedFor(score: number): number {
-  return clamp(GAME.speed0 + (score * GAME.speedGain) / 100, GAME.speed0, GAME.speedMax);
-}
-
-/** 速度 → 两个障碍之间至少要留多宽（px）。
- *
- *  `gapBase + speed × gapPerSpeed`：速度越快，间距按比例变宽，于是**反应时间**基本
- *  恒定。 下限由测试守着（必须容得下一次完整的跳跃 + 一个最宽的障碍），不是靠手感。 */
-export function minGap(speed: number): number {
-  return GAME.gapBase + clamp(speed, 0, GAME.speedMax) * GAME.gapPerSpeed;
-}
-
-/** 一次跳跃的滞空时间（毫秒）。 */
-export function airTimeMs(): number {
-  return (2 * GAME.jumpV * 1000) / GAME.gravity;
-}
-
-/** 一次跳跃的最高点（px，从地面算起）。 */
-export function jumpHeight(): number {
-  return (GAME.jumpV * GAME.jumpV) / (2 * GAME.gravity);
-}
-
-/** 空中回旋能补回来的高度（px）。 */
-function airHopHeight(): number {
-  return (GAME.airHopV * GAME.airHopV) / (2 * GAME.gravity);
-}
-
-/** 星星所在的顶边。 它比「跳起来就能过障碍」更高一点：要吃到，得在接近顶点时
- *  从星星里穿过。 由跳跃高度量出来，而不是写死一行 y。 */
-export function starTop(): number {
-  return Math.round(groundTop() - jumpHeight() + 5);
-}
-
-/** 盒子底抬到**高于**这个高度（px）时，才算是从障碍顶上过去了。 */
-function clearanceOf(obstacle: { h: number }): number {
-  // 盒底 = floor − playerH + 抬升量。 要盒底（含内缩）在障碍顶（含内缩）之上。
-  return Math.max(0, obstacle.h - GAME.hitInsetY);
-}
-
-/** 一次跳跃里，盒子**高过某个障碍**的时间（秒）。 0 = 根本跳不了那么高。 */
-export function timeAbove(obstacle: { h: number }): number {
-  const need = clearanceOf(obstacle);
-  const disc = GAME.jumpV * GAME.jumpV - 2 * GAME.gravity * need;
-  if (disc <= 0) return 0;
-  return (2 * Math.sqrt(disc)) / GAME.gravity;
-}
-
-/** 从「主角右边缘碰到障碍左边缘」到「障碍右边缘离开主角左边缘」要多久（秒）。 */
-export function timeToPass(obstacle: { w: number }, speed: number): number {
-  const reach = GAME.playerW + obstacle.w - GAME.hitInsetX * 2;
-  return reach / Math.max(1, speed);
-}
-
-/** **能不能跳过去** —— 这局游戏成不成立就看它。
- *
- *  返回「在障碍上方的时间」减去「穿过去要花的时间」（秒）。 **正数才是可玩的**：
- *  正的那一段就是玩家按早按晚的容差。 早先这里是负的（跳起来还没落地，仙人掌已经
- *  把整段身位撞完了），而当时的测试只查了间距，所以没人发现。 测试现在逐个障碍、
- *  逐个速度查这个数，`game/hero.ts` 的主角尺寸也一起被它约束住。 */
-export function passMargin(obstacle: { w: number; h: number }, speed: number): number {
-  return timeAbove(obstacle) - timeToPass(obstacle, speed);
-}
-
-/** 最坏情况下的余量：最高的仙人掌 + 最快的速度。 */
-export function worstPassMargin(): number {
-  let worst = Infinity;
-  for (const kind of Object.keys(OBSTACLE_SIZE) as ObstacleKind[]) {
-    const margin = passMargin(OBSTACLE_SIZE[kind], GAME.speedMax);
-    if (margin < worst) worst = margin;
-  }
-  return worst;
-}
-
-/** 障碍的权重随跑程缓慢变化：开局大多是一株一株的单株，过了 600 分左右才让
- *  双株和三株占到接近一半。 权重每段都 > 0，所以「每一种都会出现」仍成立；变化的是
- *  它们**多常**出现，不是有没有。 返回的是比例权重，pickKind 会按总和归一。 */
-export function obstacleWeights(score: number): Record<ObstacleKind, number> {
-  const t = clamp(score / 600, 0, 1);
-  const small = 0.48 - 0.2 * t;
-  const tall = 0.24 + 0.01 * t;
-  const wide = 0.19 + 0.09 * t;
-  const cluster = 0.09 + 0.1 * t;
-  return { small, tall, wide, cluster };
-}
-
-function pickKind(random: () => number, score: number): ObstacleKind {
-  const weights = obstacleWeights(score);
-  const kinds = Object.keys(weights) as ObstacleKind[];
-  let total = 0;
-  for (const kind of kinds) total += weights[kind];
-  let r = between(0, total, random);
-  for (const kind of kinds) {
-    if (r < weights[kind]) return kind;
-    r -= weights[kind];
-  }
-  // random 被宿主换成 NaN / 越界时 between 已经把它夹进 [0,total]；这里只是兜底。
-  return 'small';
-}
-
-/** 下一颗障碍。 种类决定盒子，变体只决定画哪一张 —— 两者各掷一次，所以"同一类
- *  障碍的几种剪影"会真的轮着出现，而不是和种类绑在一起。 */
-function spawn(state: GameState): void {
-  // 难度用**跑程分**（distance 折出来的那部分），不是显示分：连击是奖励，不该
-  // 偷偷把下一株的权重也推快。
-  const kind = pickKind(state.random, state.distance * GAME.scorePerPx);
-  const size = OBSTACLE_SIZE[kind];
-  const variant = Math.floor(between(0, OBSTACLE_VARIANTS[kind], state.random));
-  const x = state.w + 2;
-  state.obstacles.push({ kind, variant, x, w: size.w, h: size.h });
-  if (between(0, 1, state.random) < GAME.starChance) {
-    state.stars.push({
-      x: x + Math.floor((size.w - STAR_SIZE.w) / 2),
-      y: starTop(),
-      w: STAR_SIZE.w,
-      h: STAR_SIZE.h,
+function buildSprites(): Entity[] {
+  const list: Entity[] = [];
+  let order = 0;
+  for (const def of MAP.sprites) {
+    const asset = ORIGINAL_SPRITES[def.kind];
+    list.push({
+      kind: def.kind,
+      width: asset.w,
+      height: asset.h,
+      globalX: def.tx * GAME.gridW,
+      globalY: def.ty * GAME.gridH,
+      vx: 0,
+      vy: 0,
+      isCollisionable: SOLID.has(def.kind),
+      collisionDirs: DIR_NONE,
+      trigger: def.kind === 'brick',
+      bumpStatus: 'static',
+      bumpT: 0,
+      layer: def.layer,
+      col: def.tx,
+      row: def.ty,
+      order: order++,
     });
   }
-  state.spawnIn = minGap(state.speed) + between(0, GAME.gapExtra, state.random);
+  // 原版 getSprites：层在外层、列递增、行递增、同一格里按地图顺序。
+  // 原版从 m-4 开始列，但层序与行列序决定遮挡；这里排一次，绘制时只做过滤。
+  list.sort((a, b) =>
+    a.layer - b.layer || a.col - b.col || a.row - b.row || a.order - b.order);
+  return list;
 }
 
-/** 新的一局。 最高分不重置 —— 它是这只宠物的记录，不是这一局的。 */
-export function createGame(best: number, random: () => number, now: number, width?: number): GameState {
-  const state: GameState = {
-    phase: 'ready',
-    w: sanitizeWidth(width),
-    y: groundTop(),
+function newMario(): MarioState {
+  return {
+    kind: 'mario',
+    width: GAME.playerSize,
+    height: GAME.playerSize,
+    globalX: GAME.startX,
+    globalY: GAME.startY,
+    vx: 0,
     vy: 0,
-    onGround: true,
-    speed: GAME.speed0,
-    distance: 0,
-    score: 0,
-    best: sanitizeBest(best),
-    spawnIn: GAME.firstSpawnPx,
-    obstacles: [],
-    stars: [],
-    streak: 0,
-    starBonus: 0,
-    hopReady: true,
-    at: Number.isFinite(now) ? now : 0,
-    diedAt: 0,
-    random,
+    isCollisionable: true,
+    collisionDirs: DIR_NONE,
+    status: 'stand',
+    action: 'stand',
+    direction: 1,
+    isLeftKeyDown: false,
+    isRightKeyDown: false,
+    isSpaceKeyDown: false,
+    runAcc: 0,
+    runFreqDevider: 0,
   };
-  return state;
 }
 
-/** 舞台宽度变了（窗口缩放、换了个更窄的屏幕）。 障碍留着；云是天空层的，不归这里。 */
+export function createGame(now: number, width?: number): GameState {
+  return {
+    width: sanitizeWidth(width),
+    viewX: 0,
+    time: 0,
+    frame: 0,
+    at: Number.isFinite(now) ? now : 0,
+    acc: 0,
+    sprites: buildSprites(),
+    player: newMario(),
+  };
+}
+
 export function resizeGame(state: GameState, width: number): void {
-  const next = sanitizeWidth(width);
-  if (next === state.w) return;
-  state.w = next;
+  state.width = sanitizeWidth(width);
 }
 
-/** 开局（也用于重开）。 时间戳重锚，否则第一帧的 dt 会是「弹窗开着的那几分钟」。 */
-export function startRun(state: GameState, now: number): void {
-  state.phase = 'run';
-  state.y = groundTop();
-  state.vy = 0;
-  state.onGround = true;
-  state.speed = GAME.speed0;
-  state.distance = 0;
-  state.score = 0;
-  state.spawnIn = GAME.firstSpawnPx;
-  state.obstacles.length = 0;
-  state.stars.length = 0;
-  state.streak = 0;
-  state.starBonus = 0;
-  state.hopReady = true;
-  state.at = Number.isFinite(now) ? now : 0;
-  state.diedAt = 0;
+export function setLeft(state: GameState, down: boolean): void {
+  state.player.isLeftKeyDown = down === true;
 }
 
-/** 空中能不能回旋：只在下落、且已经比顶点低了至少一个回旋高度的时候。 这个条件
- *  保证回旋的顶点不会超过原地起跳的顶点（所以不会撞出画布）；同时给了「按早了」
- *  一次救回来的机会，只是这一跳已经用掉了。 */
-export function canAirHop(state: GameState): boolean {
-  if (state.phase !== 'run' || state.onGround || !state.hopReady || state.vy <= 0) return false;
-  return state.y >= groundTop() - jumpHeight() + airHopHeight();
+export function setRight(state: GameState, down: boolean): void {
+  state.player.isRightKeyDown = down === true;
 }
 
-/** 起跳 / 空中回旋。 站在地上是完整的一跳；下落越过半程之后还能再按一次回旋，
- *  一次起跳只有一次。 返回是否真的起跳/回旋了（驱动层拿它决定要不要叫醒时钟）。 */
-export function jump(state: GameState): boolean {
-  if (state.phase !== 'run') return false;
-  if (state.onGround) {
-    state.vy = -GAME.jumpV;
-    state.onGround = false;
-    return true;
-  }
-  if (canAirHop(state)) {
-    state.vy = -GAME.airHopV;
-    state.hopReady = false;
-    return true;
-  }
-  return false;
+/** 空格按下（原版 keyup 不松开空格：起跳时自己清掉）。 */
+export function pressJump(state: GameState): void {
+  state.player.isSpaceKeyDown = true;
 }
 
-/** 现在能不能重开一局（死亡后的冷却）。 */
-export function canRestart(state: GameState, now: number): boolean {
-  if (state.phase === 'ready') return true;
-  if (state.phase !== 'over') return false;
-  return now - state.diedAt >= GAME.restartGuardMs;
+/** 原版 keyup 对空格不做任何事；保留接口给驱动统一调用。 */
+export function releaseJump(_state: GameState): void {
+  // 有意留空，对齐 marioControl 的 WM_KEYUP 分支。
 }
 
-/** 玩家与一个障碍是否真的撞上了。 两个盒子都内缩 `hitInset` —— 像素画里擦着边
- *  过去应该是「好险」，不是「死了」。 */
-export function hits(state: GameState, obstacle: Obstacle): boolean {
-  const ax = GAME.playerX + GAME.hitInsetX;
-  const ay = state.y + GAME.hitInsetY;
-  const aw = GAME.playerW - GAME.hitInsetX * 2;
-  const ah = GAME.playerH - GAME.hitInsetY * 2;
-  const bx = obstacle.x + GAME.hitInsetX;
-  const by = GAME.floor - obstacle.h + GAME.hitInsetY;
-  const bw = obstacle.w - GAME.hitInsetX * 2;
-  const bh = obstacle.h - GAME.hitInsetY * 2;
-  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+export function nextWakeMs(_state: GameState): number {
+  return GAME.frameMs;
 }
 
-/** 玩家和一颗星星是否重叠。 星星的判定比碰撞盒大方（不内缩）—— 吃到奖励的
- *  判定不该比撞死更严。 */
-export function touchesStar(state: GameState, star: Star): boolean {
-  return GAME.playerX < star.x + star.w
-    && GAME.playerX + GAME.playerW > star.x
-    && state.y < star.y + star.h
-    && state.y + GAME.playerH > star.y;
+/** 视野在「世界像素」里有多宽（舞台宽度按原版视图高度等比换算）。 */
+export function visibleWorldWidth(state: GameState): number {
+  return state.width * (GAME.viewH / GAME.h);
 }
 
-/** 推进一帧。 原地改 `state`，把这一帧发生了什么写进 `out`（复用它，不分配）。
- *  非 run 的阶段什么都不动 —— 时钟在睡，画面留着最后一帧。 */
-export function stepGame(state: GameState, now: number, out?: StepResult): StepResult {
-  const result: StepResult = out || { phase: state.phase, score: 0, best: 0, died: false, landed: false };
-  result.died = false;
-  result.landed = false;
-
-  // 时刻也当输入来守：一个非有限的 `now` 如果被存进 `at`，位置会从此变成 NaN。
-  const at = Number.isFinite(now) ? now : state.at;
-  const dtMs = clamp(at - state.at, 0, GAME.maxStepMs);
-  state.at = at;
-
-  if (state.phase !== 'run') {
-    result.phase = state.phase;
-    result.score = state.score;
-    result.best = state.best;
-    return result;
-  }
-
-  const dt = dtMs / 1000;
-  const travel = state.speed * dt;
-  state.distance += travel;
-  state.score = Math.min(
-    GAME.bestMax,
-    Math.floor(state.distance * GAME.scorePerPx) + state.starBonus,
+function visibleColumnRange(state: GameState): [number, number] {
+  // 原版只按镜头 viewX 裁（左边多留 4 列）。 插件里的舞台很小，驱动会把视口放大
+  // 2.2× 并双向跟随主角，所以这里把主角周围也纳入可见范围 —— 只影响哪些静态物体
+  // 参与每帧列表（渲染/碰撞），不改任何物理或镜头规则。
+  const left = Math.min(state.viewX, state.player.globalX - 640);
+  const right = Math.max(
+    state.viewX + visibleWorldWidth(state),
+    state.player.globalX + 640,
   );
-  // 速度跟着**连续**的里程涨，而不是跟着取整后的分数：分数只在显示上取整，一局的
-  // 手感不该因为帧边界落在哪一格而变。
-  state.speed = speedFor(state.distance * GAME.scorePerPx);
+  const start = Math.max(0, Math.floor(left / GAME.gridW) - 4);
+  const end = Math.min(MAP.cols - 1, Math.floor(right / GAME.gridW) + 1);
+  return [start, end];
+}
 
-  // 跳跃：只有离地之后才受重力。 落地精确落在 groundTop 上，不留半个像素。
-  if (!state.onGround) {
-    state.vy += GAME.gravity * dt;
-    state.y += state.vy * dt;
-    if (state.y >= groundTop()) {
-      state.y = groundTop();
-      state.vy = 0;
-      state.onGround = true;
-      state.hopReady = true;
-      result.landed = true;
-    }
+/** 在当前视野内、按原版绘制顺序排好的地图实体。 */
+export function visibleEntities(state: GameState): Entity[] {
+  const [start, end] = visibleColumnRange(state);
+  const out: Entity[] = [];
+  for (let i = 0; i < state.sprites.length; i++) {
+    const s = state.sprites[i];
+    if (s.col < start || s.col > end) continue;
+    out.push(s);
   }
+  return out;
+}
 
-  // 障碍左移、出屏的丢掉（原地 splice，不新建数组）。
-  const obstacles = state.obstacles;
-  for (let i = obstacles.length - 1; i >= 0; i--) {
-    const o = obstacles[i];
-    o.x -= travel;
-    if (o.x + o.w < -4) obstacles.splice(i, 1);
-  }
+/** 原版 getSprites 的列表：可见地图物体（按层/列/行）+ 主角。 */
+function bodiesInView(state: GameState): Body[] {
+  const entities = visibleEntities(state);
+  const bodies: Body[] = entities.slice();
+  bodies.push(state.player);
+  return bodies;
+}
 
-  // 星星和障碍一起左移：碰到就加连击分，漏过主角左边就清零。 走动和判定都在
-  // 同一帧里做完，所以「看着从身上穿过去了却没吃到」不会发生。
-  const stars = state.stars;
-  for (let i = stars.length - 1; i >= 0; i--) {
-    const star = stars[i];
-    star.x -= travel;
-    if (touchesStar(state, star)) {
-      state.streak = Math.min(GAME.starComboMax, state.streak + 1);
-      state.starBonus += GAME.starScore * state.streak;
-      stars.splice(i, 1);
-    } else if (star.x + star.w < GAME.playerX) {
-      state.streak = 0;
-      stars.splice(i, 1);
-    }
-  }
-  state.score = Math.min(
-    GAME.bestMax,
-    Math.floor(state.distance * GAME.scorePerPx) + state.starBonus,
+function overlapDetection(one: Body, other: Body): boolean {
+  if (one === other) return false;
+  const oneRight = one.globalX + one.width - 1;
+  const oneBottom = one.globalY + one.height - 1;
+  const otherRight = other.globalX + other.width - 1;
+  const otherBottom = other.globalY + other.height - 1;
+  return !(
+    one.globalX > otherRight ||
+    oneRight < other.globalX ||
+    one.globalY > otherBottom ||
+    oneBottom < other.globalY
   );
+}
 
-  state.spawnIn -= travel;
-  if (state.spawnIn <= 0) spawn(state);
+function getCollisionDirs(one: Body, vecSprites: Body[]): number {
+  let dir = DIR_NONE;
+  if (!one.isCollisionable) return dir;
+  for (let i = 0; i < vecSprites.length; i++) {
+    const other = vecSprites[i];
+    if (!other.isCollisionable) continue;
+    if (one === other) continue;
+    if (!overlapDetection(one, other)) continue;
 
-  for (const obstacle of obstacles) {
-    if (hits(state, obstacle)) {
-      state.phase = 'over';
-      state.diedAt = at;
-      if (state.score > state.best) state.best = state.score;
-      result.died = true;
-      break;
+    const oneLeft = one.globalX;
+    const oneTop = one.globalY;
+    const oneRight = one.globalX + one.width - 1;
+    const oneBottom = one.globalY + one.height - 1;
+    const otherLeft = other.globalX;
+    const otherTop = other.globalY;
+    const otherRight = other.globalX + other.width - 1;
+    const otherBottom = other.globalY + other.height - 1;
+
+    const horizontalProjection = Math.max(oneBottom, otherBottom) - Math.min(oneTop, otherTop) + 1;
+    if (horizontalProjection < one.height + other.height - 1) {
+      if (otherLeft < oneLeft) dir |= DIR_LEFT;
+      if (otherRight > oneRight) dir |= DIR_RIGHT;
+    }
+    const verticalProjection = Math.max(oneRight, otherRight) - Math.min(oneLeft, otherLeft) + 1;
+    if (verticalProjection < one.width + other.width - 1) {
+      if (otherTop < oneTop) dir |= DIR_TOP;
+      if (otherBottom > oneBottom) dir |= DIR_BOTTOM;
     }
   }
+  return dir;
+}
 
-  result.phase = state.phase;
-  result.score = state.score;
-  result.best = state.best;
+interface CollisionSprite {
+  s: Body;
+  dir: number;
+}
+
+function getCollisionSprites(one: Body, vecSprites: Body[]): CollisionSprite[] {
+  const result: CollisionSprite[] = [];
+  if (!one.isCollisionable) return result;
+  for (let i = 0; i < vecSprites.length; i++) {
+    const other = vecSprites[i];
+    if (!other.isCollisionable) continue;
+    if (one === other) continue;
+    if (!overlapDetection(one, other)) continue;
+
+    const oneLeft = one.globalX;
+    const oneTop = one.globalY;
+    const oneRight = one.globalX + one.width - 1;
+    const oneBottom = one.globalY + one.height - 1;
+    const otherLeft = other.globalX;
+    const otherTop = other.globalY;
+    const otherRight = other.globalX + other.width - 1;
+    const otherBottom = other.globalY + other.height - 1;
+
+    let d = DIR_NONE;
+    const horizontalProjection = Math.max(oneBottom, otherBottom) - Math.min(oneTop, otherTop) + 1;
+    if (horizontalProjection < one.height + other.height - 1) {
+      if (otherLeft < oneLeft) d = DIR_LEFT;
+      if (otherRight > oneRight) d = DIR_RIGHT;
+    }
+    const verticalProjection = Math.max(oneRight, otherRight) - Math.min(oneLeft, otherLeft) + 1;
+    if (verticalProjection < one.width + other.width - 1) {
+      if (otherTop < oneTop) d = DIR_TOP;
+      if (otherBottom > oneBottom) d = DIR_BOTTOM;
+    }
+    result.push({ s: other, dir: d });
+  }
   return result;
 }
 
-/** 下一次需要被叫醒是多久之后：跑着的时候贴帧；ready 页用慢一拍的节拍让
- *  她原地跑（不是开始这一局）；只有 over 不叫（等 `wake()`）。 */
-export function nextWakeMs(state: GameState): number {
-  if (state.phase === 'run') return GAME.frameMs;
-  return state.phase === 'ready' ? GAME.readyFrameMs : Infinity;
+function toJumpStatus(m: MarioState): void {
+  m.status = 'jump';
+  m.vy = GAME.jumpSpeed;
+  m.collisionDirs &= ~DIR_BOTTOM;
+  m.isSpaceKeyDown = false;
+}
+
+function marioSpeedUpdate(m: MarioState): void {
+  let runAcc = 0;
+  let frictionAcc = 0;
+  let ga = 0;
+
+  if (m.isLeftKeyDown && !m.isRightKeyDown) runAcc = -GAME.runAcc;
+  else if (!m.isLeftKeyDown && m.isRightKeyDown) runAcc = GAME.runAcc;
+
+  if (m.status === 'run') {
+    frictionAcc = Math.abs(m.vx) < GAME.maxSpeed ? GAME.frictionAcc : GAME.runAcc;
+    frictionAcc *= -sign(m.vx);
+  }
+
+  if (!(m.collisionDirs & DIR_BOTTOM)) ga = GAME.gravity;
+
+  m.vx += runAcc + frictionAcc;
+  m.vy += ga;
+  m.runAcc = runAcc;
+}
+
+function marioStatusUpdate(m: MarioState): void {
+  const isOnGround = (m.collisionDirs & DIR_BOTTOM) !== 0;
+  switch (m.status) {
+    case 'stand': {
+      m.action = 'stand';
+      if (m.isSpaceKeyDown && isOnGround) {
+        toJumpStatus(m);
+        break;
+      }
+      if (m.vx !== 0) m.status = 'run';
+      break;
+    }
+    case 'run': {
+      if (m.action === 'run0' || m.action === 'run1' || m.action === 'run2') {
+        if (m.runFreqDevider >= 2) {
+          m.action = m.action === 'run0' ? 'run1' : m.action === 'run1' ? 'run2' : 'run0';
+          m.runFreqDevider = 0;
+        }
+        m.runFreqDevider++;
+      } else {
+        m.action = 'run0';
+      }
+
+      if (m.vx === 0) {
+        m.status = 'stand';
+        break;
+      }
+      if (m.isSpaceKeyDown && isOnGround) {
+        toJumpStatus(m);
+        break;
+      }
+      const raDir = sign(m.runAcc);
+      const vDir = sign(m.vx);
+      if (raDir + vDir === 0 && raDir !== 0 && vDir !== 0) {
+        m.status = 'brake';
+      }
+      break;
+    }
+    case 'brake': {
+      m.action = 'brake';
+      if (m.isSpaceKeyDown && isOnGround) {
+        toJumpStatus(m);
+        break;
+      }
+      const raDir = sign(m.runAcc);
+      const vDir = sign(m.vx);
+      if (!(raDir + vDir === 0 && raDir !== 0 && vDir !== 0)) m.status = 'run';
+      break;
+    }
+    case 'jump': {
+      m.action = 'jump';
+      if (isOnGround) {
+        m.status = m.vx === 0 ? 'stand' : 'run';
+      }
+      break;
+    }
+  }
+  if (m.vx > 0) m.direction = 1;
+  else if (m.vx < 0) m.direction = -1;
+}
+
+function marioUpdate(m: MarioState): void {
+  marioSpeedUpdate(m);
+  marioStatusUpdate(m);
+}
+
+function updateBrick(b: Entity): void {
+  if (b.kind !== 'brick') return;
+  if (b.bumpStatus !== 'damping') return;
+  b.vy = DAMPING_SPEED_SEQUENCE[b.bumpT];
+  b.bumpT++;
+  if (b.bumpT >= DAMPING_SPEED_SEQUENCE.length) {
+    b.bumpT = 0;
+    b.bumpStatus = 'static';
+  }
+}
+
+function spritesMoving(bodies: Body[]): void {
+  for (let i = 0; i < bodies.length; i++) {
+    const one = bodies[i];
+    let vx = one.vx;
+    let vy = one.vy;
+
+    while (true) {
+      if (one.isCollisionable) one.collisionDirs = getCollisionDirs(one, bodies);
+
+      if ((one.collisionDirs & DIR_LEFT) && vx < 0) vx = 0;
+      if ((one.collisionDirs & DIR_RIGHT) && vx > 0) vx = 0;
+      if ((one.collisionDirs & DIR_TOP) && vy < 0) vy = 0;
+      if ((one.collisionDirs & DIR_BOTTOM) && vy > 0) vy = 0;
+
+      if ((one.collisionDirs & DIR_LEFT) && one.vx < 0) one.vx = 0;
+      if ((one.collisionDirs & DIR_RIGHT) && one.vx > 0) one.vx = 0;
+      if ((one.collisionDirs & DIR_TOP) && one.vy < 0) one.vy = 0;
+      if ((one.collisionDirs & DIR_BOTTOM) && one.vy > 0) one.vy = 0;
+
+      if (vx > 0) {
+        one.globalX += 1;
+        vx -= 1;
+      } else if (vx < 0) {
+        one.globalX -= 1;
+        vx += 1;
+      }
+      if (vy > 0) {
+        one.globalY += 1;
+        vy -= 1;
+      } else if (vy < 0) {
+        one.globalY -= 1;
+        vy += 1;
+      }
+
+      if (vx === 0 && vy === 0) break;
+    }
+  }
+}
+
+function brickTrigger(one: Body, other: Body, collisionDir: number): void {
+  if (one.kind !== 'brick') return;
+  if (other.kind !== 'mario') return;
+  if (collisionDir !== DIR_BOTTOM) return;
+  if (one.bumpStatus !== 'static') return;
+  // 原版只在 small form 触发；这局一直是 small。
+  one.bumpStatus = 'damping';
+}
+
+function spritesTrigger(bodies: Body[]): void {
+  for (let i = 0; i < bodies.length; i++) {
+    const one = bodies[i];
+    if (one.kind === 'mario') continue;
+    if (!one.trigger) continue;
+    const collisions = getCollisionSprites(one, bodies);
+    for (let j = 0; j < collisions.length; j++) {
+      brickTrigger(one, collisions[j].s, collisions[j].dir);
+    }
+  }
+}
+
+function resetMario(state: GameState): void {
+  const m = state.player;
+  m.globalX = GAME.startX;
+  m.globalY = GAME.startY;
+  m.vx = 0;
+  m.vy = 0;
+  m.status = 'stand';
+  m.action = 'stand';
+  m.direction = 1;
+  m.collisionDirs = DIR_NONE;
+  m.isSpaceKeyDown = false;
+  m.runAcc = 0;
+  m.runFreqDevider = 0;
+  state.viewX = 0;
+}
+
+function substep(state: GameState): void {
+  state.time += 1 / GAME.fps;
+  state.frame++;
+  const m = state.player;
+
+  // 原版 mainSceneUpdate：先按主角当前 x 推镜头，再更新可以看见的物体。
+  if (m.globalX - state.viewX > GAME.cameraMargin) {
+    state.viewX = m.globalX - GAME.cameraMargin;
+  }
+
+  const bodies = bodiesInView(state);
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i];
+    if (b.kind !== 'mario') updateBrick(b);
+  }
+  marioUpdate(m);
+
+  spritesMoving(bodies);
+  spritesTrigger(bodies);
+
+  if (m.globalY > GAME.viewH + GAME.fallMargin) {
+    resetMario(state);
+  }
+}
+
+/** 推进一帧（24 fps 固定步长累计；dt 夹在 maxStepMs）。 */
+export function stepGame(state: GameState, now: number): void {
+  const at = Number.isFinite(now) ? now : state.at;
+  const dtMs = clamp(at - state.at, 0, GAME.maxStepMs);
+  state.at = at;
+  state.acc += dtMs / 1000;
+
+  const stepSec = 1 / GAME.fps;
+  let steps = 0;
+  while (state.acc + 1e-9 >= stepSec && steps < 4) {
+    substep(state);
+    state.acc = Math.max(0, state.acc - stepSec);
+    steps++;
+  }
+  if (steps >= 4) state.acc = 0;
 }

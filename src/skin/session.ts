@@ -94,10 +94,10 @@ export function skinFor(name: string): ResolvedSkin | null {
 /** One action as a whole skin — every library-row thumbnail and the 动作 view's
  *  preview.  The action is resolved once per (document, id), so
  *  107 rows cost the same resolution as one. */
-export function actionSkinFor(name: string, actionId: string): ResolvedSkin | null {
+export function actionSkinFor(name: string, actionId: string, loop = false): ResolvedSkin | null {
   const doc = documentOf(name);
   if (!doc) return null;
-  return resolveActionSkin(doc, name, actionId);
+  return resolveActionSkin(doc, name, actionId, loop);
 }
 
 // ── writes ──

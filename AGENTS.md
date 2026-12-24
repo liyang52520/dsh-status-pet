@@ -2,8 +2,10 @@
 
 DSH 客户端插件：作曲家 dock 最左边一只像素鲸鱼娘，**只演动画**（全身一张画，无文字）。
 她的「台词」写在点击弹窗的液晶字幕上，随状态、真实上下文（`{file}` `{cmd}` `{secs}`…）、
-事件、话题和心情变化。弹窗是个拓麻歌子：A 抚摸 / B 状态 / C 游戏（C 是主角为她本人的跑酷，
-最高分持久化）。她还会在液晶地面上**走**（`behavior/roam.ts` 决策 + `platform/roam.ts` 位移）。
+事件、话题和心情变化。弹窗是个拓麻歌子：A 抚摸 / B 状态 / C 游戏（C 是**完整 Super Mario Bros
+复刻** FullScreenMario：32 关地图、板栗仔/乌龟/食人花/炮弹、蘑菇/火焰花/无敌星/金币、大小形态与火球、
+分数/生命/倒计时和 42 个原版音效；打开时面板放大成 560×464 游戏窗，只把主角换成当前皮肤的鲸鱼娘）。
+她还会在液晶地面上**走**（`behavior/roam.ts` 决策 + `platform/roam.ts` 位移）。
 设置页换皮肤、改「每个状态播这套皮肤的哪些动作」。
 
 | 层 | 位置 | 画什么 |
@@ -16,7 +18,7 @@ DSH 客户端插件：作曲家 dock 最左边一只像素鲸鱼娘，**只演�
 
 ```bash
 pnpm typecheck   # tsc --noEmit（src 与 test）
-pnpm test        # node --experimental-strip-types --test test/*.test.ts（20 文件 / 247 例 / ~7s）
+pnpm test        # node --experimental-strip-types --test test/*.test.ts（20 文件 / 234 例 / ~8s）
 pnpm check       # 上面两个
 pnpm build       # tsdown → client.js（~500 kB，gzip ~135 kB）+ client.artwork.js（~38 MB，差分打包帧，不压缩）
 pnpm perf        # perf/ 工装（node + 注入时钟，跑真实 src/），不是门禁
@@ -37,12 +39,17 @@ src/
              documents resolve session walk validate catalog(37 MB 冻结素材，差分打包)
   player/    phrase(乐句) rotation timeline(纯 reducer) scheduler(限期时钟) sync(take 频道)
   platform/  deps clock visibility raster bitmap surface roam game theme
+             fullscreen-mario(完整游戏宿主/鲸鱼娘替换/输入) mario-chunk(client.mario.js 加载)
   view/      pet-canvas line line-scroll reduce-motion reaction seat
-             dock/{pill,popup,record,anchor,sky,sky-clock} settings/*
-  game/      engine(全部规则) hero(主角取帧) art(布景 ASCII) sky(天空布局与相位)
+             dock/{pill,popup,anchor,sky,sky-clock} settings/*
+  game/      engine(原版规则/物理/碰撞的忠实移植) assets(20 张原版 PNG 无损像素数据)
+             map(冻结的 super_mario 208×13 关卡) hero(鲸鱼娘取帧) art(宠物页天空/数字)
+             sky(宠物页天空布局与相位)
 test/        20 个 *.test.ts，见 §测试地图
 perf/        性能工装（不进构建、不写 src/）
 tools/       reextract-artwork.mjs（从 preview/*.gif 重提 catalog；不进构建/测试）
+             build-mario-chunk.mjs（把 vendor/fullscreenmario 打成按需 chunk client.mario.js）
+vendor/fullscreenmario/  完整 Super Mario Bros 复刻 FullScreenMario（MIT，32 关/素材/42 音效）
 ```
 
 依赖方向单向：`behavior ← skin ← player ← platform ← view ← 入口`。
@@ -94,20 +101,25 @@ tools/       reextract-artwork.mjs（从 preview/*.gif 重提 catalog；不进�
     （107 个动作：calm 29 / bright 38 / busy 15 / formal 10 / worry 15）。
 11. **旋转的台词不许进 live region。** 唯一的 `role="status"` 是 dock 里常驻的视觉隐藏节点，
     只说状态真话；弹窗 `aria-modal`、打开即聚焦、Esc 回焦到 pill。
-12. **游戏的两条不变量由 `GAME` 推导，不靠手感**：间距（落地后还来得及再跳）与
-    `passMargin`（每种仙人掌在 `speed0` 和 `speedMax` 下，"在障碍上方的时间 − 穿过去的时间"
-    ≥ 150 ms）。改 `gravity`/`jumpV`/`speed*`/`gap*`/障碍盒都会让 `test/game.test.ts` 变红，
-    这是设计。`GAME.playerW/H` 必须与 `heroFor()` 量出的盒子差 ≤ 1 px。
-   回旋也有自己的不变量：只在下落越过半程后能按一次，顶点不得高于原地跳，落地才恢复；
-   星星按 `STAR_ART` 量盒、摆在 `starTop()`，**站着够不到**；星星加分只进 `score`，
-   速度与障碍权重只用跑程分（`distance × scorePerPx`），连击不能偷偷加速。
-13. **布景尺寸从 ASCII 量出来**（`CACTUS_SIZE`/`STAR_SIZE`/`CLOUD_MAX_W`/`DIGIT_*`/`SUN_SIZE`/`MOON_SIZE`/`HILL_*_SIZE`），
-    不许另写一份；同一类障碍的所有剪影共用一个碰撞盒（变化只在剪影）。
-    `GAME.floor = GAME.h − 3`，`CLOUD_BAND` 下沿 = 她站着时的头顶 − 6。 天空那块
-    （`game/sky.ts`）的布局用的就是这条云带和这条地平线；太阳/月亮按本机时间走弧
-    （06:00–18:00 太阳、其余月亮），一天里每一分钟都得让开右上角的分数。
-
-## 代码约定
+12. **C 游戏是完整 Super Mario Bros 复刻（FullScreenMario），不是简化版**：完整源码/32 关地图/
+    像素素材/42 个音效在 `vendor/fullscreenmario`（MIT，见 `LICENSE`），按需打成 `client.mario.js`
+    chunk（`tools/build-mario-chunk.mjs`，`pnpm build` 生成）。 规则、关卡、怪物、道具、碰撞手感全部
+    用它的原版实现，不要在 `src/game/engine.ts`（旧的简化移植，保留给天空尺寸/旧测试）上再加玩法；
+    要改游戏表现只能动宿主适配 `src/platform/fullscreen-mario.ts` 或换 vendor 版本。
+    游戏窗是 560×464（NES 256×232 ×2，宽 560 才显示 LIVES），C 页时面板居中放大（`.game-open`，
+    见 theme.ts），保证人物与场景的 NES 原比例。 唯一换掉的是主角：拦截 `PixelDrawer.drawThingOnContext`，
+    跳过 Mario、按 `Player` 的 32×32（小）/32×64（大）盒画当前皮肤的鲸鱼娘（`hero.ts` 取帧，素材朝左，
+    `lookleft=false` 时镜像）；`jump/run/idle` 分别取 jump/run/idle 姿势，死/星等原版逻辑照常。
+    输入：键盘 ←→/AD、空格/↑/W、Shift/Ctrl 冲刺/火球、P 暂停；焦点在输入框里一个键都不吃；
+    粗指针设备保留 ◀ ▶ ▲。 翻走就 `destroy()`（摘监听、暂停 runner、移除容器），chunk 缓存后再开秒进。
+    音效/主题用 chunk 内嵌的 42 个 data URL（不请求网络文件）。
+13. **原版素材与代码不要重画/精简**：`vendor/fullscreenmario/Source` 的 JS/地图/`sprites.js` 是冻结来源，
+    `tools/build-mario-chunk.mjs` 只按 `FILES.txt` 顺序拼接并包一层模块加载器；不要手改 vendor 文件来
+    塞功能（要升级就整体换 vendor 并重跑 `pnpm build`）。 `vendor/fullscreenmario` 的 20 张 PNG 旧版
+    简化素材（`src/game/assets.ts`）只服务旧 `test/game*.test.ts`，不再是线上游戏。 `GAME.h = 75`
+    仍决定宠物页/信息页的小舞台高度与 147×147 弹窗（`POPUP_METRICS`）；C 页的 560×464 大窗只覆盖
+    `.status-pet-popup.game-open`，不改宠物页的天空布局。 游戏页整层隐藏宠物页 DOM 天空（theme.ts），
+    用 FullScreenMario 画布自带的云/山/城堡。
 
 - **相对导入必须带 `.ts`**（`allowImportingTsExtensions` + `verbatimModuleSyntax`），类型用
   `import type`。测试靠 Node 的 type stripping 跑，所以**不许用 `enum` / `namespace`**。
@@ -162,35 +174,23 @@ Artwork = { palette: string[]; actions: Action[]; states: { [state]: string[] } 
   （`view/line-scroll.ts`：34 px/s、两端各停 12%、周期夹在 3–20 s）。位移终点是 CSS 表达式
   `translateX(min(0px, calc(var(--status-pet-line-w) - 100%)))`，**不是 JS 算的数**。
   减少动态时退化成省略号，同一个框。
-- 游戏：规则全在 `game/engine.ts`（无 DOM/时钟/`Math.random`，随机源与时刻入参）；主角从
-  **当前皮肤的动作库**取（跑姿整组 2–8 帧，起跳/滞空也继续演跑姿、不切另一套跳姿；
-  死亡动画整组 18 帧；量包围盒后裁到盒子。 碰撞盒取跑和参考跳帧的并集，死亡趴姿比站着宽
-  但不参与碰撞），`platform/game.ts`
-  在逻辑像素上水平镜像（素材朝左，她朝右跑），backing store ×4、透明底、整数像素。
-  一颗键管开局/跳/回旋/重开（Space / ↑ / W / 点屏）；起跳后下落越过半程再按一次是
-  弱一档的「回旋」，一次起跳只有一次，顶点不越过原地跳。 障碍上方按
-  `GAME.starChance` 挂星星，吃到连击从 1 到 5（每颗 5×连击，漏一颗清零），分数 =
-  跑程分 + 星星加分；**焦点在输入框里时一个键都不吃**。
-  只有 `run` 阶段每帧唤醒；`ready` 按 `GAME.readyFrameMs`（70 ms）慢拍换跑姿，只动
-  视觉里程（`readyTravel`）不推进世界；`over` 先按死亡动画自己的 `frameMs`（83 ms）把
-  "绊倒 → 趴地"演完，之后才用 `Infinity` 睡到下一次按键。 翻走
-  即销毁，回来是新一局。 开局等待时她就在原地跑，按下开始把相位交给 `runPoseOffset`，
-  不冻在第一帧、也不因为开局跳一下。
-  节奏来自 `firstSpawnPx 70`、`gapBase 80 + speed×0.62 + [0,28]`（开局约 1.4 s 一株，
-  最高速约 1.1 s 一株，两条跳跃不变量仍由 `test/game.test.ts` 复算）；速度
-  `speedGain 3` 到 2000 跑程分才封顶，`obstacleWeights` 让开局以单株为主、跑远了
-  双株/三株才多起来。
-- 走路：`behavior/roam.ts` 是 `rest → walk → rest` 纯策略（目标 ≥ `minTravelPx`，会转身，
-  按到达或截止结束，`dt` 夹 `maxStepMs`）；`platform/roam.ts` 只写整数 px 的 `translateX`
-  （+ `scaleX(-1)` 转身），量一次宽度、`ResizeObserver` 重量，`hold`/减少动态时**冻结在原地**。
-  没有可走的动作就**不走**（宁可站着也不滑行）。字幕始终归 dock。
-- **天空**（`view/dock/sky.ts`）：舞台里一直铺着一层布景 —— 太阳/月亮、两道山脊、云
+- 游戏：C 页把面板切到 `.game-open`（居中、560×464 大窗、收起字幕行；三颗键仍在下面），按需
+  `loadMarioChunk()` 拉 `client.mario.js`（FullScreenMario 完整 32 关 + 怪物/道具/音效，MIT），
+  在容器里实例化 `new FullScreenMario({width:560,height:464})`、`gameStart()`，翻走 `destroy()`。
+  完整引擎自带：浣熊/大小/火焰形态、蘑菇/火焰花/无敌星/金币、板栗仔/乌龟/食人花/炮弹/库巴、
+  32 关世界地图（1-1…8-4）、分数/金币/生命/倒计时、原版音效主题。 宿主层只做 NES 原比例的
+  560×464 大窗和**换人物**：`DrawThingOnContext` 对 `game.player` 画当前皮肤的鲸鱼娘，
+  其余图块/敌人/道具原样；触屏 ◀ ▶ ▲ 和键盘都走 `InputWriter` 的 `makePipe`，输入框内不吃键。
+  音效/主题的 mp3 以 data URL 打进 chunk，`AudioPlayr` 改成创建 data URL 音频（不依赖宿主路径）。
+  旧的 `game/engine.ts` + `platform/game.ts` 24 fps 简化移植保留但不再挂到弹窗。
+- **天空**（`view/dock/sky.ts`）：宠物页/信息页一直铺着一层布景 —— 太阳/月亮、两道山脊、云
   （位置与节奏在 `game/sky.ts`，图是 `game/art.ts` 的像素行经 `platform/sky.ts` 烘成的
   SVG data URI）。 它是一条 DOM 层，**不是**一条 ticker：位移只碰 `transform`、呼吸只碰
   `opacity`，全程在合成器上，主线程一帧都不碰；`prefers-reduced-motion` 里整层
-  `animation:none`，停在 `left/top` 那个静止构图。 **三页共用这一层**：游戏页不再自己画云
-  （引擎的 `clouds` 已经删掉），翻页时 DOM 不动、动画不重来 —— 云接着飘，不是重置后再动。
-  只有信息页把它压到 14% 给字让路（`.info:not(.game)`）。
+  `animation:none`，停在 `left/top` 那个静止构图。 游戏页换成整张 super_mario 关卡
+  （画布自带云/山/灌木），所以宠物页这层天空在 `.stage.game` 下**整层隐藏**；宠物页与信息页
+  之间翻页时 DOM 不动、动画不重来 —— 云接着飘，不是重置后再动。 只有信息页把它压到 14%
+  给字让路（`.info:not(.game)`）。
    **太阳/月亮按电脑的本地钟走**：06:00–18:00 是太阳，其余 12 小时是月亮（`skyOrbAtMinutes`）；
    两者共用同一道弧 —— 从左缘升起到中点最高、右缘落下（`SKY_ARC`），右半边压到分数带以下。
    挂载后每分钟按 `Date.now()` 重算一次位置（`SKY_ORB_REFRESH_MS`，卸载时清掉定时器，
@@ -226,13 +226,15 @@ Artwork = { palette: string[]; actions: Action[]; states: { [state]: string[] } 
 ```json
 { "v": 1, "skin": "whale-chan",
   "assignments": { "whale-chan": { "tool": ["xie-daima"] } },
-  "game": { "best": 42 },
+  "game": {
+    "mario": { "best": 300, "clears": 2, "runs": 18 }
+  },
   "sky": { "since": 1730000000000 } }
 ```
 
 写入是**合并 patch**，同步落盘，解析按原始文本 memo（下游缓存按对象身份）。旧文档里的
-`dockText` / `dockLineWidth` / `care` 已无意义：不读、不删、无害。最高分只在破纪录时写
-（`sanitizeBest`：整数 0..99999，否则当没记过）。 `sky.since` 是天空第一次出现那一刻的
+`dockText` / `dockLineWidth` / `care` / `game` 已无意义：不读、不删、无害。直接移植的
+游戏没有分数/生命/过关，所以不写任何游戏记录。 `sky.since` 是天空第一次出现那一刻的
 epoch ms —— 不是设置，也不是在后台计数：弹窗关着时动画整个卸载，再开时只拿它算相位
 （`view/dock/sky-clock.ts`；坏值/未来时间当作没记过）。素材永不入存储，只存 id。
 
@@ -271,9 +273,9 @@ epoch ms —— 不是设置，也不是在后台计数：弹窗关着时动画�
 | `clock` `perf-parity` | 与旧每帧循环逐帧一致、只有到期才叫醒、隐藏页不武装、端到端像素 |
 | `surface` `bitmap` | 脏矩形等价全清、1×1 延迟分配、LRU 预算与命中 |
 | `selection` | 300 个 token 不动 dock 的订阅、facts/tools 身份复用 |
-| `roam` | 不越界（含 NaN/Infinity/60 种子）、会转身会到站、帧率无关、时钟跳变不瞬移 |
-| `game` `game-driver` | 跳得起/落得下、两条不变量、回旋顶点与一次限制、星星碰撞/连击/加分、间距与生成节奏、难度权重与速度曲线、碰撞内缩、帧率无关、同种子同局、最高分只增；驱动层真的画了人/分数/星星、ready 原地跑换帧、撞死后演完摔倒趴地再睡、布景比例、一键三用 |
-| `sky` | 太阳/月亮/山的盒子从 ASCII 量、太阳/月亮的弧按本地钟（06:00–18:00 太阳，其余月亮）走且 1440 分钟都不压分数、云在 `CLOUD_BAND` 里、山脊可平铺并踩在 `GAME.floor` 上、SVG 宽高与两种墨、云的实心剪影 mask 与屏同底色的云影（`SCREEN_BG`/`SCREEN_H`，一整天不压分数）、天空的 CSS 关键帧只碰 transform/opacity 且减少动态时全关、鸟已撤掉；相位锚点只存一次，重开时用 elapsed 补算负 delay |
+| `roam` | 不越界（含 NaN/Infinity/60 种子）、会转身会到站、帧率无关、时钟跳变不瞬移、向右走才镜像、首选是 8 帧迈步循环、每趟距离与歇时都在变 |
+| `game` `game-driver` | 20 张原版 PNG 尺寸与像素段、base64 解码往返、208×13 两层地图与图块数量、开局 (128,560) 落到 y=617、原版加速 2..20/摩擦/刹车/方向逐帧值、满跳 275 px/滞空 21 帧/按早留到落地、管道侧面挡住与站上管顶、砖块原版 13 帧弹跳序列且问号箱不动、镜头 6 格只前推、掉出世界回出生点、帧率无关/大 dt 夹住/NaN、实体层列行顺序与可见范围、弹窗正方形；驱动层 backing store×4/原版底色/真的画了原版图块、鲸鱼娘在原版 56×56 盒里且左右镜像正确、方向键真的左右走、跳跃真的起跳并落回、时间断层不瞬移 |
+| `sky` | 太阳/月亮/山的盒子从 ASCII 量、太阳/月亮的弧按本地钟（06:00–18:00 太阳，其余月亮）走且 1440 分钟都不压分数、云在 `CLOUD_BAND` 里、山脊可平铺并踩在 `GAME.floor` 上、SVG 宽高与两种墨、云的实心剪影 mask 与屏同底色的云影（`SCREEN_BG`/`SCREEN_H`，一整天不压分数）、天空的 CSS 关键帧只碰 transform/opacity 且减少动态时全关、游戏页整层隐藏天空、鸟已撤掉；相位锚点只存一次，重开时用 elapsed 补算负 delay |
 | `anchor` `deps` | 上下翻转/夹取/NaN 不进 style、portal 面板算"里面"；`POPUP_OK` 只认 `createPortal` |
 
 浏览器才验得到的：真实 `IntersectionObserver`、真实合成器、dock 行高与设置页布局有没有动。
@@ -294,25 +296,27 @@ epoch ms —— 不是设置，也不是在后台计数：弹窗关着时动画�
 1. dock 最左、只有动画无文字；行高不变，悬停有 tooltip、聚焦有焦点环。
 2. 点击 → 绿色液晶 + 字幕 + 三键；面板 147×147，翻页不改变尺寸；A 抚摸出爱心且字幕同步；
    B 显示真话与「在演：<动作名>」；Esc/外点关闭并回焦。
-3. C 游戏：一打开她就在**原地跑**（还没按开局，不能自动开始）；按下后脚步接上继续跑；
-   开局一秒内第一株仙人掌就进来，之后约 1.2–1.5 s 一株；
-   跳得过高矮仙人掌（起跳/滞空仍演奔跑动画，不切另一套跳姿）；下落越过半程再按能回旋一次；
-   接近顶点能吃到星星，左上角出现星 + 连击数，
-   漏一颗消失，分数加 5/10/…/25；撞死后她绊倒、脸朝下趴到地上（约 1.5 s 演完停在趴姿），
-   分数与最高分可见；重开正常；
-   重载后最高分还在；游戏页开着时在输入框打字不会让她跳。
+3. C 游戏：面板变成 560×464 游戏大窗（宽 560 显示 LIVES），打开就是完整 Super Mario Bros
+   1-1：SCORE/TIME/WORLD/COINS/LIVES、砖块、问号箱、水管、板栗仔、乌龟、食人花、蘑菇/火焰花、
+   无敌星、金币、旗杆城堡，按 Enter/方向键开始；你的鲸鱼娘站在 Mario 的原比例位置（小形态
+   32×32、大形态 32×64，素材朝左、向右镜像）。 ←→/AD 走、空格/↑/W 跳（长按跳更高、冲刺跳更远）、
+   Shift/Ctrl 冲刺/火焰形态吐火、P 暂停；顶砖块/问号箱、踩敌人、吃蘑菇变大、受伤变小、
+   掉坑/时间到掉命、三条命耗尽 Game Over、通关进下一关直到 8-4；音效和主题音乐播放正常；
+   输入框打字不驱动游戏；触屏 ◀ ▶ ▲ 可用；C/A 或 Esc 关闭后重新打开从 1-1 新局。
 4. 发一条消息：think → reasoning → preparing → 工具态（shell/read/search/write）→ stream →
    done → sleep；单步超过 45 s 自动转 `slow`。
 5. 设置页：皮肤卡 → 状态/动作；24 行状态栏在**自己的滚动框**里滚，页面不跳；动作视图只读。
 6. 改分配 → dock 与弹窗立刻换动作；重载后保留。
 7. 台词：read 报文件名、shell 报命令、search 报模式、slow 报秒数；7–9.5 s 换一句且不复读；
    长句在框内滚一趟；状态切换会先接上一句（桥接）；序列会说完；同状态久了变稀（最多 ×3）。
-8. 走路：打开弹窗 0.7–2.2 s 后她会走第一段（之后每 3.5–9.5 s 歇一次），会转身，面板不跟着动；
+8. 走路：打开弹窗 0.6–2.6 s 后她会走第一段（之后歇 0.8–18 s 不等：有时歇一小拍接着走，
+   有时长时间站着；每趟距离也从挪一小步到走到另一头不等），会转身，面板不跟着动；
    中途摸她/翻 B 就停在原地，之后从原地继续；睡着不走；减少动态下永远居中。
-9. 天空：弹窗里能看到太阳/月亮、两道山脊、缓缓飘过的云；**白天（06:00–18:00）是太阳、
-   其余时间是月亮**，位置按电脑本地钟沿同一条弧从左走到右（改系统时间或等过整点看它换）；
+9. 天空（宠物页 / 信息页）：能看到太阳/月亮、两道山脊、缓缓飘过的云；**白天（06:00–18:00）
+   是太阳、其余时间是月亮**，位置按电脑本地钟沿同一条弧从左走到右（改系统时间或等过整点看它换）；
    一整天都不压右上角分数；云飘过太阳/月亮时，**那一块会被云盖掉**（看得出是被云的
-   剪影咬掉，不是整轮一起变淡）。 **翻到游戏页，同一片天接着动**（云不重置、不消失）；
-   信息页它们淡到几乎看不见；系统开「减少动态」时整片天**静止**（位置仍按时间对）；
-   面板仍是 147×147，翻页不变。 关掉弹窗过一会儿再开（或刷新页面再开），
-   云/山/太阳/月亮从它"如果一直飘着"的相位接着走，不是回到第一帧。
+   剪影咬掉，不是整轮一起变淡）；信息页它们淡到几乎看不见；系统开「减少动态」时整片天
+   **静止**（位置仍按时间对）。 翻到游戏页，宠物页那层天空整层收起，换成关卡自带的云/山/灌木
+   （那层画在游戏画布上，跟着镜头滚）；翻回宠物页天空接着原来的相位飘。 面板仍是 147×147，
+   翻页不变。 关掉弹窗过一会儿再开（或刷新页面再开），云/山/太阳/月亮从它"如果一直飘着"的
+   相位接着走，不是回到第一帧。

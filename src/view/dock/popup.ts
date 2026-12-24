@@ -18,13 +18,10 @@
 //             back to the dock so the animation and the caption stay in step
 //   B 状态  → the LCD flips to the info page: the real status and the action
 //             she is playing right now.  Nothing invented.
-//   C 游戏  → a REAL game on the LCD: a one-key cactus runner.  Space / ↑ / W
-//             jumps, a tap does too; after falling past half the jump the same
-//             key gives one air hop.  Stars over cacti build a 5-step combo
-//             bonus on top of the distance score.  The high score survives a
-//             reload (view/dock/record.ts).  Its rules are
-//             src/game/engine.ts (pure, unit-tested); src/platform/game.ts
-//             draws it on the same shared clock as everything else.
+//   C 游戏  → 原版完整 Super Mario Bros 复刻（FullScreenMario，MIT）：32 关地图、
+//             板栗仔/乌龟/食人花/炮弹、蘑菇/火焰花/无敌星/金币、大小形态与火球、分数/
+//             生命/倒计时全部原版；屏幕放大到 560×464 保证人物和场景比例。 只把主角换成
+//             当前皮肤的鲸鱼娘（src/platform/fullscreen-mario.ts）。
 //
 // There are no care meters: 饱食 / 心情 were taken off the device, and feeding
 // (which lived on the 饱食 bar) went with them.  Petting is the one interaction
@@ -61,10 +58,8 @@ import { PetCanvas } from '../pet-canvas.ts';
 import { startRoam } from '../../platform/roam.ts';
 import type { RoamHandle } from '../../platform/roam.ts';
 import { SkyLayer } from './sky.ts';
-import { startGame } from '../../platform/game.ts';
-import type { GameHandle } from '../../platform/game.ts';
-import type { GamePhase } from '../../game/engine.ts';
-import { noteBest, readBest } from './record.ts';
+import { KEY_LEFT, KEY_RIGHT, KEY_SPACE, startMarioGame } from '../../platform/fullscreen-mario.ts';
+import type { MarioGameHandle } from '../../platform/fullscreen-mario.ts';
 
 /** Module-level so its identity is stable (see pet-canvas.ts). */
 const BEST_SOURCE: SkinSource = { kind: 'best' };
@@ -79,9 +74,6 @@ const KEYS = [
 type TamaKey = (typeof KEYS)[number]['id'];
 /** 三页：宠物页、信息页、游戏页。 三颗键各对应一页（A 是"回宠物页 + 摸她"）。 */
 type TamaPage = 'pet' | 'status' | 'game';
-
-/** 跳跃键。 空格、上箭头、W 都认 —— 和真机那局一样，一只手放哪儿都能玩。 */
-const JUMP_KEYS = new Set([' ', 'Spacebar', 'ArrowUp', 'w', 'W']);
 
 export function DockPopup(props: {
   panelRef: unknown;
@@ -102,6 +94,7 @@ export function DockPopup(props: {
 }) {
   const t = translatorOrFallback(props.t);
   const { reaction, react } = useReaction();
+  const reduced = useReducedMotion();
 
   // Keyboard users land inside the panel when it opens: the dialog itself is
   // focusable (tabIndex -1) and takes focus on mount.  Closing never moves focus
@@ -132,75 +125,58 @@ export function DockPopup(props: {
   // 但两个驱动都只在这一层闭包里用它，所以先声明。
   const stageRef = React.useRef<HTMLDivElement | null>(null);
 
-  // ── 游戏：舞台换成一块 canvas，规则在 game/engine.ts，画在 platform/game.ts ──
-  const gameRef = React.useRef<HTMLCanvasElement | null>(null);
-  const gameWakeRef = React.useRef<GameHandle | null>(null);
-  const [gamePhase, setGamePhase] = React.useState<GamePhase>('ready');
-  const [gameScore, setGameScore] = React.useState(0);
-  const [best, setBest] = React.useState(() => readBest());
+  // ── 游戏：完整 FullScreenMario（32 关）自适应 560×464 大窗；只把主角换成鲸鱼娘 ──
+  const gameHostRef = React.useRef<HTMLDivElement | null>(null);
+  const gameHandleRef = React.useRef<MarioGameHandle | null>(null);
+  const [gameLoading, setGameLoading] = React.useState(false);
+  const [gameError, setGameError] = React.useState(false);
 
-  // 游戏页才挂驱动。 依赖里有 `page`：翻走就整个摘掉（画布一起卸载），翻回来是新的一局
-  // —— 一局小恐龙没有"在屏幕外暂停"的意义，而它的 canvas 不该在宠物页上占着。
+  // 游戏页才挂驱动。 翻走就整个销毁（chunk 已缓存，下次秒开），回来从 1-1 重开。
   React.useEffect(() => {
     if (page !== 'game') return;
-    const canvas = gameRef.current;
-    if (!canvas) return;
-    const handle = startGame({
-      canvas,
-      container: stageRef.current,
-      best: readBest(),
-      // 主角是**她**：这局游戏画的是当前皮肤的动作库，不是一只画进去的恐龙。
-      // 文档在挂载这一刻取一次 —— 换皮肤会重挂（skin 变了整个弹窗重渲染），
-      // 所以不需要在跑的过程中盯着它。
-      hero: documentOf(skin.name),
-      onPhase: (phase, score, record) => {
-        setGamePhase(phase);
-        setGameScore(score);
-        setBest((current) => (record > current ? record : current));
-      },
-      // 破纪录才落盘（record.ts 自己再判一次）：每次撞死都写会广播给所有画布，
-      // 而没破纪录的那一次什么都没变。
-      onBest: noteBest,
-    });
-    gameWakeRef.current = handle;
+    const host = gameHostRef.current;
+    if (!host) return;
+    let cancelled = false;
+    setGameLoading(true);
+    setGameError(false);
+    startMarioGame({ container: host, heroArt: documentOf(skin.name) })
+      .then((handle) => {
+        if (cancelled) {
+          handle.destroy();
+          return;
+        }
+        gameHandleRef.current = handle;
+        setGameLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setGameLoading(false);
+        setGameError(true);
+        try {
+          if (typeof console !== 'undefined' && console.warn) {
+            console.warn('[status-pet] the full Mario game did not start', err);
+          }
+        } catch {
+          // ignore
+        }
+      });
     return () => {
-      gameWakeRef.current = null;
-      handle();
+      cancelled = true;
+      const handle = gameHandleRef.current;
+      gameHandleRef.current = null;
+      if (handle) handle.destroy();
     };
-  }, [page]);
+  }, [page, skin.name]);
 
-  // 跳：空格 / ↑ / W。 只在游戏页拦（宠物页上空格该照常滚页面）。 拦住冒泡和默认行为
-  // 两样都要 —— 不然空格会滚动画布外面的会话，而 ↑ 会把焦点挪走。
-  //
-  // 但**正在打字的时候一个键都不许吃**：弹窗开着、焦点又落在会话输入框里的时候
-  // （面板本身可以 Tab 出去），空格属于用户那句话，不属于恐龙。
-  React.useEffect(() => {
-    if (page !== 'game') return;
-    function typing(target: EventTarget | null): boolean {
-      const node = target as HTMLElement | null;
-      if (!node || typeof node.tagName !== 'string') return false;
-      const tag = node.tagName.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
-      return node.isContentEditable === true;
-    }
-    function onKeyDown(e: KeyboardEvent) {
-      if (!JUMP_KEYS.has(e.key)) return;
-      if (typing(e.target)) return;
-      const handle = gameWakeRef.current;
-      if (!handle) return;
-      e.preventDefault();
-      e.stopPropagation();
-      handle.press();
-    }
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [page]);
+  function gameKey(code: number, down: boolean) {
+    const handle = gameHandleRef.current;
+    if (handle) handle.key(code, down);
+  }
 
   // ── 走路：位置每帧由 platform/roam.ts 写进 transform，这里只管"什么时候允许走" ──
   // 舞台和宠物是两层：舞台是量宽度的盒子，宠物那一层才是被位移的元素（它包着画布，
   // 而画布的 style 归 platform/surface.ts 管 —— 别去和它抢 transform）。
   const roamRef = React.useRef<HTMLDivElement | null>(null);
-  const reduced = useReducedMotion();
   // 「腿在动」由驱动的回调报告（翻转才回调，不是每帧）—— 它同时决定画布演谁。
   const [walking, setWalking] = React.useState(false);
 
@@ -247,8 +223,10 @@ export function DockPopup(props: {
 
   // 走路的这几十秒里，液晶演她自己的走路动作，而不是镜像 dock —— 跑起来的人不会同时
   // 在原地"待机呼吸"。 这段本地**位移**结束就把 take 交回给 dock，dock 仍然独占台词。
+  // `loop`：迈步循环在走路期间首尾相接地一直演（不进中性停顿），否则每 0.88 s 就会
+  // 停在原地一拍、人却还在位移 —— 那就是"滑行"。
   const walkSource: SkinSource | null = walking && roamActive && walkId
-    ? { kind: 'action', skin: skin.name, actionId: walkId }
+    ? { kind: 'action', skin: skin.name, actionId: walkId, loop: true }
     : null;
 
   const caption = props.line || props.status;
@@ -304,7 +282,8 @@ export function DockPopup(props: {
 
   const stage = h('div', {
     ref: stageRef,
-    className: 'status-pet-tama-stage' + (away ? ' info' : '') + (page === 'game' ? ' game' : ''),
+    className: 'status-pet-tama-stage' + (away ? ' info' : '')
+      + (page === 'game' ? ' game' : ''),
   },
     // 天：太阳、山脊、云 —— 全是 `game/art.ts` 的像素行，和游戏画布上那批云
     // 同一个来源。 它是一条 DOM 层（不是 canvas）：动静都在合成器上，主线程零成本。
@@ -315,7 +294,9 @@ export function DockPopup(props: {
       h('div', { ref: roamRef, className: 'status-pet-tama-roam' },
         h(PetCanvas, {
           source: walkSource || BEST_SOURCE,
-          state: props.state,
+          // 走路时动作表只有一个迈步循环，所有状态都解析成同一个动画；把 state 钉住，
+          // 免得 dock 那边每换一次状态就把迈步倒回第 0 帧重来。
+          state: walkSource ? 'idle' : props.state,
           follow: !walkSource,
           reaction: reaction || undefined,
           zoom: lcdZoom,
@@ -329,27 +310,106 @@ export function DockPopup(props: {
     page === 'game'
       ? h('div', {
           className: 'status-pet-tama-game',
-          // 点屏幕 = 跳（手机上没有空格）。 用 mousedown 而不是 click：click 要等手指
-          // 抬起来，跳跃晚一帧就是撞上。 键盘走下面那个 window 监听。
-          onMouseDown: (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+          onPointerDown: (e: { stopPropagation: () => void; preventDefault: () => void }) => {
             e.stopPropagation();
             e.preventDefault();
-            const handle = gameWakeRef.current;
-            if (handle) handle.press();
+            gameKey(KEY_SPACE, true);
           },
-          role: 'img',
+          onPointerUp: (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+            e.stopPropagation();
+            e.preventDefault();
+            gameKey(KEY_SPACE, false);
+          },
+          onPointerCancel: (e: { stopPropagation: () => void }) => {
+            e.stopPropagation();
+            gameKey(KEY_SPACE, false);
+          },
+          onPointerLeave: (e: { stopPropagation: () => void }) => {
+            e.stopPropagation();
+            gameKey(KEY_SPACE, false);
+          },
+          role: 'application',
           'aria-label': t('tama.game.label'),
         },
-          h('canvas', { ref: gameRef, className: 'status-pet-tama-game-canvas' }),
-          gamePhase === 'ready'
-            ? h('span', { className: 'status-pet-tama-game-hint' },
-                h('i', { key: 'jump' }, t('tama.game.start')),
-                h('i', { key: 'tip' }, t('tama.game.tip')))
-            : gamePhase === 'over'
-              ? h('span', { className: 'status-pet-tama-game-hint over' },
-                  h('i', { key: 'a' }, t('tama.game.over', { score: gameScore })),
-                  h('i', { key: 'b' }, t('tama.game.best', { best })))
-              : null)
+          h('div', { ref: gameHostRef, className: 'status-pet-tama-fsm' }),
+          gameLoading
+            ? h('span', { className: 'status-pet-tama-fsm-msg' }, t('tama.game.loading'))
+            : null,
+          gameError
+            ? h('span', { className: 'status-pet-tama-fsm-msg' }, t('tama.game.failed'))
+            : null,
+          // 触屏方向键：桌面用键盘，粗指针设备在舞台下沿给 ◀ ▶ ▲ 三个按钮。
+          h('div', { className: 'status-pet-tama-game-pad', 'aria-hidden': 'true' },
+            h('button', {
+              key: 'left',
+              type: 'button',
+              className: 'status-pet-tama-game-pad-btn left',
+              onPointerDown: (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+                e.stopPropagation();
+                e.preventDefault();
+                gameKey(KEY_LEFT, true);
+              },
+              onPointerUp: (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+                e.stopPropagation();
+                e.preventDefault();
+                gameKey(KEY_LEFT, false);
+              },
+              onPointerCancel: (e: { stopPropagation: () => void }) => {
+                e.stopPropagation();
+                gameKey(KEY_LEFT, false);
+              },
+              onPointerLeave: (e: { stopPropagation: () => void }) => {
+                e.stopPropagation();
+                gameKey(KEY_LEFT, false);
+              },
+            }, '◀'),
+            h('button', {
+              key: 'right',
+              type: 'button',
+              className: 'status-pet-tama-game-pad-btn right',
+              onPointerDown: (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+                e.stopPropagation();
+                e.preventDefault();
+                gameKey(KEY_RIGHT, true);
+              },
+              onPointerUp: (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+                e.stopPropagation();
+                e.preventDefault();
+                gameKey(KEY_RIGHT, false);
+              },
+              onPointerCancel: (e: { stopPropagation: () => void }) => {
+                e.stopPropagation();
+                gameKey(KEY_RIGHT, false);
+              },
+              onPointerLeave: (e: { stopPropagation: () => void }) => {
+                e.stopPropagation();
+                gameKey(KEY_RIGHT, false);
+              },
+            }, '▶'),
+            h('button', {
+              key: 'jump',
+              type: 'button',
+              className: 'status-pet-tama-game-pad-btn jump',
+              onPointerDown: (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+                e.stopPropagation();
+                e.preventDefault();
+                gameKey(KEY_SPACE, true);
+              },
+              onPointerUp: (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+                e.stopPropagation();
+                e.preventDefault();
+                gameKey(KEY_SPACE, false);
+              },
+              onPointerCancel: (e: { stopPropagation: () => void }) => {
+                e.stopPropagation();
+                gameKey(KEY_SPACE, false);
+              },
+              onPointerLeave: (e: { stopPropagation: () => void }) => {
+                e.stopPropagation();
+                gameKey(KEY_SPACE, false);
+              },
+            }, '▲'))
+        )
       : null,
     page === 'status'
       ? h('div', { className: 'status-pet-tama-info' },
@@ -383,7 +443,7 @@ export function DockPopup(props: {
 
   return h('div', {
     ref: props.panelRef,
-    className: 'status-pet-popup',
+    className: 'status-pet-popup' + (page === 'game' ? ' game-open' : ''),
     role: 'dialog',
     'aria-modal': 'true',
     tabIndex: -1,

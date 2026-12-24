@@ -21,3 +21,5 @@ client.js
 
 # Build artifact (pnpm build → client.artwork.js, the generated frames)
 client.artwork.js
+# Build artifact (pnpm build → client.mario.js, the full FullScreenMario chunk)
+client.mario.js

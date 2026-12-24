@@ -4,6 +4,7 @@
 import { initHostDeps } from './platform/deps.ts';
 import { NS, LABELS } from './labels/index.ts';
 import { loadArtworkChunk, applyPlugin, skinTools } from './plugin.ts';
+import { setMarioChunkRequire } from './platform/mario-chunk.ts';
 
 declare const window: {
   __ModuleLoader__: {
@@ -16,6 +17,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     initHostDeps(require);
     loadArtworkChunk(require);
+    setMarioChunkRequire(require);
     return {
       inject: ['slots', 'locale'],
       skinTools,

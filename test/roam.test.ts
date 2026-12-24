@@ -13,7 +13,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ROAM, WALK_ACTIONS, createRoam, pickWalkAction, roamWalkable, stepRoam } from '../src/behavior/roam.ts';
+import { ROAM, WALK_ACTIONS, createRoam, mirrorForFacing, pickWalkAction, roamWalkable, stepRoam } from '../src/behavior/roam.ts';
 import type { RoamPose } from '../src/behavior/roam.ts';
 import { walkActionFor } from '../src/skin/walk.ts';
 import { CATALOG } from '../src/skin/catalog.ts';
@@ -68,7 +68,8 @@ test('roam: 可走范围太窄（或压根没量到）时不走，只是站好',
 
 test('roam: 起步 → 朝目标走 → 走到了就停，两个方向都会走', () => {
   const span = 70;
-  const random = () => 0; // 全取区间下限：目标先落左端，走完下一趟落右端
+  // 0.9 会抽到「一路走到尽头」那一档、两边都够时往右走：先到右端，再折回左端。
+  const random = () => 0.9;
   const { poses } = simulate(span, random, 4000);
   const lo = ROAM.edgePx;
   const hi = span - ROAM.edgePx;
@@ -90,6 +91,39 @@ test('roam: 起步 → 朝目标走 → 走到了就停，两个方向都会走'
   // 散步是插曲：大部分时间她应该是站着的（走 2.4s / 歇 3.5s 上下）。
   assert.ok(walkingTicks > 0);
   assert.ok(walkingTicks < poses.length * 0.7, `走路占比过高：${walkingTicks}/${poses.length}`);
+});
+
+test('roam: 每趟的距离和歇的时间都真的在变（不是钟摆）', () => {
+  const span = 88;
+  const random = lcg(11);
+  const state = createRoam(0, span, random);
+  const walks: number[] = [];
+  const rests: number[] = [];
+  let now = 0;
+  let lastPhase = state.phase;
+  let walkFrom = state.x;
+  let restAt = 0;
+  for (let i = 0; i < 60 * 60 * 5; i++) {
+    now += 16;
+    stepRoam(state, { now, span, random });
+    if (state.phase === 'walk' && lastPhase !== 'walk') {
+      walkFrom = state.x;
+      rests.push(now - restAt);
+    } else if (state.phase === 'rest' && lastPhase === 'walk') {
+      walks.push(Math.abs(state.x - walkFrom));
+      restAt = now;
+    }
+    lastPhase = state.phase;
+  }
+
+  assert.ok(walks.length >= 5, `走得太少，样本不够：${walks.length}`);
+  const spread = Math.max(...walks) - Math.min(...walks);
+  assert.ok(spread > 20, `每趟距离太像了：${walks.map((d) => d.toFixed(1)).join(', ')}`);
+  const shortestRest = Math.min(...rests);
+  const longestRest = Math.max(...rests);
+  assert.ok(longestRest > shortestRest * 3, `歇的节奏太均匀：${rests.map((ms) => Math.round(ms)).join(', ')}`);
+  assert.ok(shortestRest < 3000, `缺「歇一小拍接着走」：${Math.round(shortestRest)}`);
+  assert.ok(longestRest > 8000, `缺「长时间站着」：${Math.round(longestRest)}`);
 });
 
 test('roam: 走路时朝向跟着移动方向，站着时不动', () => {
@@ -222,6 +256,19 @@ test('roam: 每颗种子都守得住边界（大批量重复）', () => {
       assert.ok(Number.isFinite(pose.x) && pose.x >= 0 && pose.x <= span, `seed=${seed} x=${pose.x}`);
     }
   }
+});
+
+test('roam: 素材朝左，所以向右走才镜像（翻反了就是动画朝右、人朝左）', () => {
+  assert.equal(mirrorForFacing(1), true, '向右走必须翻成朝右');
+  assert.equal(mirrorForFacing(-1), false, '向左走保持素材本来的朝向');
+});
+
+test('walk actions: 首选是能一直迈腿的 8 帧循环（朝左、首尾相接）', () => {
+  assert.equal(WALK_ACTIONS[0], 'yuandi-zuozhuan-benpao');
+  const art = CATALOG['whale-chan'];
+  const action = art.actions.find((candidate) => candidate.id === WALK_ACTIONS[0]);
+  assert.ok(action, '首选走路动作必须真实存在');
+  assert.ok(action.frames.length >= 2 && action.frames.length <= 8, '迈步循环是一组短帧');
 });
 
 test('pickWalkAction: 偏好顺序、缺失退回 null、Set 与数组一样', () => {

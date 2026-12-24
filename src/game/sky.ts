@@ -5,7 +5,8 @@
 //   · `platform/sky.ts` 把同样的像素行烘成 SVG data URI，`view/dock/sky.ts` 拿它
 //     铺成 DOM —— 宠物页的天空是**合成器**在动（transform / opacity），主线程一帧
 //     都不碰；
-//   · 游戏页的天空是 canvas 上那份 `platform/game.ts` 的云 + 这里给的高度。
+//   · 游戏页现在换成整张 super_mario 关卡（自带云/山/灌木），这层天空在游戏页
+//     整层收起来（theme.ts）；它只服务宠物页与信息页。
 //
 // 一处布局，两处使用。 所以它不许 import `platform/`、`view/`，也不许读时刻/随机 ——
 // 位置和节奏全是这里的常量（或调用方喂进来的"现在"），`test/sky.test.ts` 直接量。
@@ -134,18 +135,23 @@ export interface SkyCloud {
 }
 
 /** 两道山脊：远的更慢更淡，近的更快更实。 下沿都踩在 `GAME.floor` 上 —— 它们
- *  是从那条地平线后面长出来的，不是浮在半空里。 */
+ *  是从那条地平线后面长出来的，不是浮在半空里。
+ *
+ *  `ms` 是横移**一整块**（远 48 px / 近 32 px）的周期：远山 ≈ 4.8 px/s、近山 8 px/s。
+ *  跑起来的地面是 100–160 px/s，山脊只取它几个百分点 —— 看着是远景在退，而不是
+ *  贴在脚底。 以前写成 150 s / 84 s（≈0.3 px/s），一局游戏下来山几乎没挪过。
+ *  只在游戏页她跑着的时候滚（`view/dock/popup.ts` 的 `.game-live`），其它页静止。 */
 export const SKY_HILLS: readonly SkyHill[] = [
   {
     rows: HILL_FAR_ART,
     y: GAME.floor - HILL_FAR_SIZE.h,
-    ms: 150000,
+    ms: 10000,
     opacity: 0.55,
   },
   {
     rows: HILL_NEAR_ART,
     y: GAME.floor - HILL_NEAR_SIZE.h,
-    ms: 84000,
+    ms: 4000,
     opacity: 0.75,
   },
 ];

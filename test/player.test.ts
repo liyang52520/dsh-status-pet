@@ -113,6 +113,24 @@ test('phrase: one play walks 0→1→2 forward once at the frames\' own duration
   assert.equal(at(600), a.frames[0], 'one play is over: rest stands on the loop start frame 0');
 });
 
+test('phrase: a loop animation restarts on frame 0 with no rest beat', () => {
+  const a = anim([100, 200, 300]);
+  a.loop = true;
+  const list = [a];
+  const p = createPlayback(0);
+  const at = (now: number) => tick(p, { now, animations: list }).frame;
+
+  assert.equal(at(0), a.frames[0]);
+  assert.equal(at(100), a.frames[1]);
+  assert.equal(at(300), a.frames[2]);
+  // 一轮 600 ms 结束：立刻从第 0 帧接着演，而不是停在原地歇 320–1000 ms。
+  assert.equal(at(600), a.frames[0]);
+  assert.equal(p.mode, 'play');
+  assert.equal(at(700), a.frames[1], '第二轮接着走');
+  assert.equal(at(1200), a.frames[0]);
+  assert.equal(p.mode, 'play');
+});
+
 test('phrase: a real animation memoizes its shape, and every shape walks 0..N−1 once', () => {
   const a = anim([120, 380]);
   const shape = phraseOf(a);

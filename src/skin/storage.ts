@@ -3,7 +3,6 @@
 //   { "v": 1,                       this schema
 //     "skin": "whale-chan",         which built-in is active
 //     "assignments": { … },         per-skin assignment diff (skin/overrides.ts)
-//     "game": { "best": 42 },       the little dino game's high score (game/engine.ts)
 //     "sky": { "since": 173000… } } the sky's phase anchor — one epoch ms, not a setting
 //
 // What the user owns is therefore: WHICH skin, WHICH of that skin's own actions each
@@ -41,9 +40,15 @@ export interface Stored {
   skin?: string;
   /** Per-skin assignment diff: `{ 'whale-chan': { tool: ['xie-daima'] } }`. */
   assignments?: Record<string, Record<string, string[]>>;
-  /** 弹窗里那局小恐龙的记录：最高分。 语义与清洗在 game/engine.ts
-   *  (`sanitizeBest`) —— 那边不 import 这边，靠结构对齐（skin 层不依赖 game 层）。 */
-  game?: { best?: number };
+  /** 旧版弹窗游戏的记录（最高分/通关/局数）。 直接移植的 super_mario 没有分数、
+   *  没有生命也没有过关，所以现在既不读也不写；类型留着只为了旧文档原样透传。 */
+  game?: {
+    mario?: {
+      best?: number;
+      clears?: number;
+      runs?: number;
+    };
+  };
   /** 弹窗天空的相位锚点（epoch ms）：第一次打开那一刻。 关着时什么都不跑；
    *  再开时用 `now - since` 补算它本该飘到哪（view/dock/sky-clock.ts）。 */
   sky?: { since?: number };

@@ -54,6 +54,9 @@ export interface ResolvedAnimation {
    *  逐帧扫描定位本来就是 O(帧数)（≤60），但限期调度还得回答「**下一帧边界**离现在
    *  多远」，那需要一个能直接读的边界表。 同样只算一次。 */
   starts?: number[];
+  /** 首尾相接、一直循环：乐句演完立刻从第 0 帧接着演，不进中性停顿。 只有"一个动作
+   *  当成整张皮肤"（走路时弹窗演的那组迈步循环）会带上它；普通动作是演一遍歇一下。 */
+  loop?: boolean;
 }
 
 /** One animation's cycle length in ms. */
@@ -221,12 +224,15 @@ export function resolveActionSkin(
   art: Artwork,
   name: string,
   actionId: string,
+  loop = false,
 ): ResolvedSkin | null {
-  return memoized(art, 'action|' + name + '|' + actionId, () => {
+  return memoized(art, 'action|' + name + '|' + actionId + (loop ? '|loop' : ''), () => {
     const action = actionById(art, actionId);
     if (!action) return null;
     const tone = ACTION_TONES[name] ? ACTION_TONES[name][actionId] : undefined;
-    const state: ResolvedState = { animations: [animationOf(action, tone)] };
+    const animation = animationOf(action, tone);
+    if (loop) animation.loop = true;
+    const state: ResolvedState = { animations: [animation] };
     const states = {} as Record<StateName, ResolvedState>;
     for (const stateName of STATE_NAMES) {
       Object.defineProperty(states, stateName, {

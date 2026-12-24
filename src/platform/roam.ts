@@ -19,7 +19,7 @@
 
 import { addTicker } from './clock.ts';
 import type { Waker } from '../player/scheduler.ts';
-import { ROAM, createRoam, roamWalkable, stepRoam } from '../behavior/roam.ts';
+import { ROAM, createRoam, mirrorForFacing, roamWalkable, stepRoam } from '../behavior/roam.ts';
 import type { RoamState } from '../behavior/roam.ts';
 
 /** 走路时贴着一帧走（位移要连续）；站着时按状态机的 `until` 精确睡到下一段。 */
@@ -133,7 +133,8 @@ export function startRoam(opts: RoamOptions): RoamHandle {
       return PAUSED_CHECK_MS;
     }
     const pose = stepRoam(state, { now, span, random });
-    apply(pose.x, pose.facing < 0);
+    // 素材朝左，向右走才镜像 —— 见 behavior/roam.ts 的 mirrorForFacing。
+    apply(pose.x, mirrorForFacing(pose.facing));
     report(pose.walking);
     // 下一次唤醒：腿在动就贴着帧；站着就精确睡到这段休息结束；舞台还没量到宽度
     // （可走范围为 0）就慢查一次 —— ResizeObserver 会给更快的唤醒。

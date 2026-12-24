@@ -84,6 +84,9 @@ const M = POPUP_METRICS;
 /** 液晶屏的底色（扫描线 + 纵向绿渐变）—— 屏和「云影」共用这一串，不许各写一份。 */
 const SCREEN_BG = 'var(--status-pet-scan),linear-gradient(#adc06d,#93a758)';
 
+/** 爱心：7×6 的像素心（两瓣 + 尖底）。 旧的 box-shadow 画出来是个十字，不是心。 */
+const HEART_IMG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 6' shape-rendering='crispEdges'%3E%3Cpath fill='%23c8436f' d='M1 0h2v1H1zM4 0h2v1H4zM0 1h7v2H0zM1 3h5v1H1zM2 4h3v1H2zM3 5h1v1H3z'/%3E%3C/svg%3E")`;
+
 export const THEME = [
   '.status-pet-pill{box-sizing:border-box;border-radius:999px;border:none;background:transparent;color:var(--dsw-alias-label-tertiary);display:inline-flex;align-items:center;justify-content:center;padding:1px 7px;cursor:pointer;line-height:0;flex:none;transition:background .15s ease;}',
   '.status-pet-pill:hover{background:var(--dsw-alias-interactive-bg-hover);}',
@@ -179,7 +182,8 @@ export const THEME = [
   '.status-pet-sky-orb{position:absolute;background-repeat:no-repeat;background-size:100% 100%;image-rendering:pixelated;animation:statusPetSkyGlow ' + SKY_ORB_MS + 'ms ease-in-out infinite;}',
   '@keyframes statusPetSkyGlow{0%,100%{opacity:.6}50%{opacity:1}}',
   // 山脊：整块图横着铺满（`width = 舞台宽 + 一块的宽`），平移动一**整块**就无缝。
-  '.status-pet-sky-hill{position:absolute;left:0;background-repeat:repeat-x;background-position:0 100%;image-rendering:pixelated;animation:statusPetSkyDrift linear infinite;}',
+  // 宠物页/信息页都停在原地（天空是静止的构图，云自己飘）；游戏页整层隐藏。
+  '.status-pet-sky-hill{position:absolute;left:0;background-repeat:repeat-x;background-position:0 100%;image-rendering:pixelated;animation:statusPetSkyDrift linear infinite;animation-play-state:paused;}',
   '@keyframes statusPetSkyDrift{from{transform:translateX(0)}to{transform:translateX(calc(-1 * var(--status-pet-sky-tile,0px)))}}',
   // 云：从右边进、左边出，起点终点的 px 写在 `--status-pet-sky-from/to` 里（见 view）。
   '.status-pet-sky-cloud{position:absolute;background-repeat:no-repeat;background-size:100% 100%;image-rendering:pixelated;animation:statusPetSkyFly linear infinite;}',
@@ -192,19 +196,38 @@ export const THEME = [
   '.status-pet-sky-cloud-veil{position:absolute;background-repeat:no-repeat;background-image:' + SCREEN_BG + ';background-size:100% ' + SCREEN_H + 'px;image-rendering:pixelated;mask-repeat:no-repeat;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;-webkit-mask-size:100% 100%;animation:statusPetSkyFly linear infinite;}',
   '@keyframes statusPetSkyFly{from{transform:translateX(var(--status-pet-sky-from,0px))}to{transform:translateX(var(--status-pet-sky-to,0px))}}',
   // 游戏页：整块舞台交给一块 canvas（逻辑尺寸 = 舞台的 CSS 尺寸，backing store 是它的
-  // 4 倍整数倍）。 画布自己**透明** —— 液晶的绿底和扫描线在它下面，只有画了东西的像素
-  // 才有墨，所以游戏画面和这块屏是同一块屏，不是贴上去的一张图。
+  // 4 倍整数倍）。 画布自己铺满原版 super_mario 的底色 RGB(147,144,254)，把液晶的
+  // 绿底/扫描线盖在下面 —— 游戏就是原版那个画面，不是重新上色的 LCD 版。
   //
   // `image-rendering:pixelated` 和 surface.ts 里那条规矩一样：像素画只能整数倍放大。
   // 画布的宽高由 platform/game.ts 按量出来的舞台宽度写（它独占这两个属性 + style）。
-  '.status-pet-tama-game{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;justify-content:center;cursor:pointer;}',
+  '.status-pet-tama-game{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;justify-content:center;cursor:pointer;touch-action:none;}',
   '.status-pet-tama-game-canvas{display:block;image-rendering:pixelated;pointer-events:none;}',
-  // 提示：开局一句、撞死两句。 它压在**天空**那一条上（画面最上面 ~12px），不是压在
-  // 恐龙身上 —— 它挡住的只是云。 每句带一块液晶绿底的垫片：直接压在像素上，9px 的字
-  // 读不出来。 点它同样是跳：整个 `.status-pet-tama-game` 都是那颗键。
-  '.status-pet-tama-game-hint{position:absolute;left:0;right:0;top:2px;z-index:3;display:flex;flex-direction:column;align-items:center;gap:1px;pointer-events:none;font-size:9px;line-height:11px;color:#2f3a18;text-align:center;}',
-  '.status-pet-tama-game-hint i{display:block;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:3px;background:rgba(173,192,109,.88);box-shadow:0 0 0 1px rgba(173,192,109,.88);font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-  '.status-pet-tama-game-hint.over i{font-weight:600;}',
+  // 游戏页：新游戏自带整张关卡的云/山/灌木，把宠物页那层天空收起来；
+  // 舞台底下的虚线地面也收起来（游戏画自己的地面砖）。
+  '.status-pet-tama-stage.game .status-pet-tama-sky{display:none;}',
+  '.status-pet-tama-stage.game::after{display:none;}',
+  // C 页塞不下 512×464 的原版画面：打开游戏时把面板居中放大成 560×464 的大窗
+  // （宽 560 才显示 LIVES 一栏），人物与场景保持 NES 原版比例。 字幕与大窗同屏时
+  // 只会挡住游戏，所以游戏页收起字幕行；三颗键仍在下面。
+  '.status-pet-popup.game-open{left:50% !important;top:50% !important;transform:translate(-50%,-50%);cursor:default;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;}',
+  '.status-pet-popup.game-open .status-pet-tama{width:560px;max-width:100%;}',
+  '.status-pet-popup.game-open .status-pet-tama-screen{padding:0;gap:0;background-image:none;background:#000;box-shadow:inset 0 0 0 1px rgba(47,58,24,.55),0 2px 10px rgba(0,0,0,.45);overflow:hidden;}',
+  '.status-pet-popup.game-open .status-pet-popup-title{display:none;}',
+  '.status-pet-popup.game-open .status-pet-tama-stage{width:560px;height:464px;max-width:100%;align-items:stretch;background:#000;}',
+  '.status-pet-popup.game-open .status-pet-tama-game{position:relative;inset:auto;width:560px;height:464px;max-width:100%;display:block;cursor:default;}',
+  '.status-pet-tama-fsm{width:560px;height:464px;max-width:100%;overflow:hidden;background:#000;}',
+  '.status-pet-tama-fsm canvas{display:block;width:560px;height:464px;max-width:100%;image-rendering:pixelated;}',
+  '.status-pet-tama-fsm-msg{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);color:#fff;font-size:12px;pointer-events:none;}',
+  // 触屏方向键：只有粗指针设备（手机/平板）显示，桌面用键盘。
+  '.status-pet-tama-game-pad{display:none;}',
+  '@media (hover:none),(pointer:coarse){',
+  '.status-pet-tama-game-pad{position:absolute;inset:0;z-index:4;display:block;pointer-events:none;}',
+  '.status-pet-tama-game-pad-btn{position:absolute;bottom:4px;width:22px;height:20px;padding:0;border:1px solid rgba(47,58,24,.5);border-radius:5px;background:rgba(173,192,109,.8);color:#2f3a18;font-family:inherit;font-size:10px;line-height:18px;text-align:center;pointer-events:auto;touch-action:none;user-select:none;}',
+  '.status-pet-tama-game-pad-btn.left{left:4px;}',
+  '.status-pet-tama-game-pad-btn.right{left:28px;}',
+  '.status-pet-tama-game-pad-btn.jump{right:4px;}',
+  '}',
   // 信息页：**盖住宠物那一片**（B 是"翻页"，不是并排显示），而它自己**没有底色** ——
   // 宠物已经被藏起来，字就直接落在液晶本身的那层渐变和扫描线上。 早先这里铺了一层
   // 自己的渐变，于是屏幕中间出现一块更亮的矩形：渐变是按各自盒子算的，覆盖层总要从
@@ -214,11 +237,11 @@ export const THEME = [
   '.status-pet-tama-playing{font-size:9px;line-height:11px;color:#3c4a1c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
   // 爱心：摸她时从宠物身上浮起三颗。 900ms 与 REACTIONS.petted 的时长配对。
   '.status-pet-tama-hearts{position:absolute;inset:0;z-index:2;pointer-events:none;}',
-  '.status-pet-tama-hearts i{position:absolute;bottom:10px;width:3px;height:3px;background:#c8436f;box-shadow:-3px 3px #c8436f,0 3px #c8436f,3px 3px #c8436f,-3px 6px #c8436f,0 6px #c8436f,3px 6px #c8436f,0 9px #c8436f;animation:statusPetHeart 900ms ease-out both;}',
-  '.status-pet-tama-hearts i:nth-child(1){left:calc(50% - 22px);}',
-  '.status-pet-tama-hearts i:nth-child(2){left:50%;animation-delay:120ms;}',
-  '.status-pet-tama-hearts i:nth-child(3){left:calc(50% + 18px);animation-delay:240ms;}',
-  '@keyframes statusPetHeart{0%{transform:translateY(2px) scale(.7);opacity:0}30%{opacity:1}100%{transform:translateY(-24px) scale(1);opacity:0}}',
+  '.status-pet-tama-hearts i{position:absolute;bottom:10px;width:7px;height:6px;background:' + HEART_IMG + ' center/100% 100% no-repeat;animation:statusPetHeart 900ms ease-out both;}',
+  '.status-pet-tama-hearts i:nth-child(1){left:calc(50% - 19px);}',
+  '.status-pet-tama-hearts i:nth-child(2){left:calc(50% - 4px);animation-delay:120ms;}',
+  '.status-pet-tama-hearts i:nth-child(3){left:calc(50% + 14px);animation-delay:240ms;}',
+  '@keyframes statusPetHeart{0%{transform:translateY(2px) scale(.7);opacity:0}30%{opacity:1}100%{transform:translateY(-20px) scale(1);opacity:0}}',
   // 三颗键：A 抚摸 / B 状态 / C 游戏。 它们撑满液晶的宽度（`align-self:stretch` 跟着
   // 屏宽走），所以按键永远和屏一样宽，不用第二组数字。
   '.status-pet-tama-keys{display:flex;gap:5px;align-self:stretch;}',

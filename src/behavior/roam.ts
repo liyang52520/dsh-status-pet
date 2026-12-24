@@ -25,11 +25,22 @@
 // 冻结数据），挑的是"腿在动"的那几个，挑不到就返回 null —— 那时弹窗宁可不走（滑行
 // 比站着还难看），这一条由调用方决定。
 
+/** 一档「歇多久 / 走多远」的配置：按 `chance` 抽一档，再在 [min, max] 里随机。 */
+export interface RoamBand {
+  /** 抽到这一档的概率（各档 chance 之和为 1）。 */
+  chance: number;
+  min: number;
+  max: number;
+  /** 只对走路距离有意义：走到这一侧可走范围的尽头（距离 = 这一侧剩下的空当，
+   *  忽略 min/max）。 */
+  edge?: boolean;
+}
+
 /** 散步的旋钮。 和 GAME 一样，这是**宠物自己的时钟**，不放进 behavior/tuning.ts ——
  *  调它不该改变她怎么谈论你的工作。 */
 export const ROAM = {
   /** 走得多快（CSS px/秒）。 液晶里能走的空当只有六十来 px（舞台宽 − 她自己的 32px），
- *  太快就不像散步了。 */
+   *  太快就不像散步了。 */
   speed: 15,
   /** 可走范围两侧留的空档：贴边站着会显得是布局错了，不是她走过去了。 */
   edgePx: 3,
@@ -38,9 +49,21 @@ export const ROAM = {
   /** 可走范围比这还窄就干脆不走：左右晃几像素比站着还躁。 */
   minSpanPx: 12,
   /** 刚打开弹窗先站一会儿：一开就窜出去像是在等你放她出来。 */
-  wakeRestMs: [700, 2200] as const,
-  /** 走完一趟歇多久。 大部分时间她应该是站着的，散步是插曲。 */
-  restMs: [3500, 9500] as const,
+  wakeRestMs: [600, 2600] as const,
+  /** 走完一趟歇多久。 三档掺着来 —— 歇一小拍接着走 / 正常歇 / 长时间站着发呆。
+   *  固定区间会让她像上了发条，每次都在差不多的时刻起步。 */
+  restMs: [
+    { chance: 0.22, min: 800, max: 2000 },
+    { chance: 0.53, min: 3000, max: 6500 },
+    { chance: 0.25, min: 9000, max: 18000 },
+  ] as readonly RoamBand[],
+  /** 一趟走多远：挪一小步 / 正常一段 / 一路走到另一头。 每趟都在整个可走范围里
+   *  抽目标会让她走得差不多远，看着像钟摆。 */
+  walkKinds: [
+    { chance: 0.3, min: 10, max: 20 },
+    { chance: 0.45, min: 20, max: 48 },
+    { chance: 0.25, min: 0, max: 0, edge: true },
+  ] as readonly RoamBand[],
   /** 这一趟的截止 = 预计用时 × [1+walkSlackMin, 1+walkSlackMin+walkSlack]。 下限的
    *  意义是"走到目标"成为常态（截止只是兜底），也顺手保证她不会停在离目标半个像素
    *  的地方 —— 那种"走完了但没站到位"在像素画上看得出来。 */
@@ -59,7 +82,8 @@ export interface RoamState {
   x: number;
   /** 这一趟的目标位置。 */
   target: number;
-  /** 朝向：1 向右（不镜像），-1 向左（镜像）。 */
+  /** 朝向：1 向右，-1 向左。 素材朝左（和目录里其它素材同一个约定），镜像由驱动
+   *  按 `mirrorForFacing` 决定。 */
   facing: 1 | -1;
   phase: RoamPhase;
   /** 上一次推进的时刻 —— dt 从这里来（帧率无关）。 */
@@ -95,9 +119,33 @@ function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
 
+/** 从一组分档里按概率抽一档。 坏随机源当 0 处理，抽不到就落最后一档。 */
+function pickBand(bands: readonly RoamBand[], random: () => number): RoamBand {
+  const r = random();
+  const t = typeof r === 'number' && Number.isFinite(r) ? (r < 0 ? 0 : r >= 1 ? 1 : r) : 0;
+  let acc = 0;
+  for (const band of bands) {
+    acc += band.chance;
+    if (t < acc) return band;
+  }
+  return bands[bands.length - 1];
+}
+
+/** 按分档抽一个时长 / 距离。 */
+function sampleBand(bands: readonly RoamBand[], random: () => number): number {
+  const band = pickBand(bands, random);
+  return between(band.min, band.max, random);
+}
+
 /** 这么宽的范围里值不值得走。 */
 export function roamWalkable(span: number): boolean {
   return Number.isFinite(span) && span >= ROAM.minSpanPx;
+}
+
+/** 朝这个方向走时要不要水平镜像。 素材朝**左**（和 catalog 里其它素材同一个约定，
+ *  游戏主角也是这么翻的），所以向右走才翻 —— 翻反了就是"动画朝右、人朝左"。 */
+export function mirrorForFacing(facing: 1 | -1): boolean {
+  return facing > 0;
 }
 
 /** 从居中站着开始，先歇一小会儿再决定去哪儿。 */
@@ -135,7 +183,7 @@ export function stepRoam(state: RoamState, input: RoamInput): RoamPose {
       state.phase = 'rest';
       state.x = span / 2;
       state.target = state.x;
-      state.until = now + between(ROAM.restMs[0], ROAM.restMs[1], input.random);
+      state.until = now + sampleBand(ROAM.restMs, input.random);
     }
     return { x: state.x, facing: state.facing, walking: false };
   }
@@ -149,28 +197,39 @@ export function stepRoam(state: RoamState, input: RoamInput): RoamPose {
     if (Math.abs(dx) <= step) {
       state.x = state.target;
       state.phase = 'rest';
-      state.until = now + between(ROAM.restMs[0], ROAM.restMs[1], input.random);
+      state.until = now + sampleBand(ROAM.restMs, input.random);
     } else if (now >= state.until) {
       state.phase = 'rest';
-      state.until = now + between(ROAM.restMs[0], ROAM.restMs[1], input.random);
+      state.until = now + sampleBand(ROAM.restMs, input.random);
     } else {
       state.x += dx > 0 ? step : -step;
     }
   } else if (now >= state.until) {
-    // 起步：挑一个至少 minTravelPx 远的目标。 抽不到（范围本来就窄）就走向另一头
-    // —— 绝不原地"出发"，那会来一趟零距离的散步，动画却照演。
+    // 起步：先定往哪边走，再按 walkKinds 分档定这一趟走多远。
+    //   · 哪边够得着 minTravelPx 就往哪边走；两边都够就随机挑一边 —— 绝不原地
+    //     "出发"，那会来一趟零距离的散步，动画却照演。
+    //   · 长度分三档：挪一小步 / 正常一段 / 一路走到那一侧的尽头。 每趟都在整个
+    //     范围里抽目标的话，她每趟都走得差不多远，看着像钟摆。
     const lo = Math.min(ROAM.edgePx, span / 2);
     const hi = Math.max(lo, span - ROAM.edgePx);
-    let target = between(lo, hi, input.random);
-    for (let i = 0; i < 4 && Math.abs(target - state.x) < ROAM.minTravelPx; i++) {
-      target = between(lo, hi, input.random);
+    const roomLeft = Math.max(0, state.x - lo);
+    const roomRight = Math.max(0, hi - state.x);
+    let facing: 1 | -1;
+    if (roomLeft < ROAM.minTravelPx && roomRight >= ROAM.minTravelPx) facing = 1;
+    else if (roomRight < ROAM.minTravelPx && roomLeft >= ROAM.minTravelPx) facing = -1;
+    else facing = input.random() < 0.5 ? -1 : 1;
+    let room = facing > 0 ? roomRight : roomLeft;
+    if (room <= 0 && roomLeft + roomRight > 0) {
+      // 选中的那一侧贴着边：换到另一侧。
+      facing = facing > 0 ? -1 : 1;
+      room = facing > 0 ? roomRight : roomLeft;
     }
-    if (Math.abs(target - state.x) < ROAM.minTravelPx) {
-      target = state.x < span / 2 ? hi : lo;
-    }
-    const distance = Math.abs(target - state.x);
-    state.target = target;
-    state.facing = target >= state.x ? 1 : -1;
+    const kind = pickBand(ROAM.walkKinds, input.random);
+    const distance = kind.edge
+      ? room
+      : between(Math.min(kind.min, room), Math.min(kind.max, room), input.random);
+    state.target = facing > 0 ? state.x + distance : state.x - distance;
+    state.facing = facing;
     state.phase = 'walk';
     state.until = now
       + Math.min(
@@ -186,10 +245,14 @@ export function stepRoam(state: RoamState, input: RoamInput): RoamPose {
 // ── 走路演哪个动作 ──
 //
 // 挑**已经存在**的 id（和 skin/walk.ts 同一条纪律），挑不到就返回 null，绝不去求
-// 一个不存在的动作。 顺序就是偏好：螃蟹走路是横着迈步，
-// 最像"在走"；原地踏步与踱步张望次之 —— 这三个的腿都在动，只是源素材本身不具备
-// 位移，位移由上面那个状态机补上。
+// 一个不存在的动作。 顺序就是偏好，**看过画面**定的：
+//   · `yuandi-zuozhuan-benpao` 是手烘的 8 帧侧身迈步循环（朝左、脚底对齐到同一行、
+//     首尾无缝），也是游戏主角的跑姿 —— 唯一一个能一直迈腿的循环，位移接上去不滑。
+//   · `pangxie-zoulu` 是 10 s 的完整段子：开头约两秒正脸站着，之后才侧过身；走路
+//     只有 1–4 s，停在正脸那半段就会像在滑行，所以只当退路。
+//   · 另外两个是原地漂浮 / 原地踱步，正脸、腿几乎不动，最后才退到它们。
 export const WALK_ACTIONS: readonly string[] = [
+  'yuandi-zuozhuan-benpao',
   'pangxie-zoulu',
   'yuandi-piaofu-tabu',
   'gongzuozhuangtai-yuandi-duobu-zhangwang',
