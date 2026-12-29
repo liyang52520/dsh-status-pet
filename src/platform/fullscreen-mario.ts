@@ -4,24 +4,24 @@
 // 无敌星/金币）、大小形态、火球、音效/计分/生命/时间，以及原版比例的 512×464（NES
 // 256×232 ×2）画面。这里只做三件事：
 //   1. 在游戏页的容器里启动它（屏幕放大到 560×464，让生命数也显示出来）；
-//   2. 把 Player 的绘制换成当前皮肤的鲸鱼娘（素材朝左，朝右时镜像）；
+//   2. 把 Player 的绘制换成鲸鱼娘（专用像素精灵，大小形态对齐原版马里奥的 32/64 CSS 盒子，
+//      素材朝右，朝左时按 Player.flipHoriz 镜像）；
 //   3. 接管键盘（忽略输入框里的键）与触屏按钮的按下/松开，并在卸载时清理。
 
 import { loadMarioChunk } from './mario-chunk.ts';
 import { spriteBitmap } from './bitmap.ts';
-import { heroFor } from '../game/hero.ts';
-import type { Hero, HeroPose } from '../game/hero.ts';
-import type { Artwork } from '../skin/model.ts';
+import { heroFacesLeft, marioHeroFrame } from '../game/mario-hero.ts';
+import { STAGE } from '../game/stage.ts';
 
-/** 游戏窗尺寸：NES 原版 256×232 放大 2 倍；宽 560 才显示 LIVES 一栏。 */
-export const MARIO_W = 560;
-export const MARIO_H = 464;
+/** 游戏窗尺寸：NES 原版 256×232 放大 2 倍；宽 560 才显示 LIVES 一栏。
+ *  和弹窗舞台共用 `STAGE`：宠物页 / 信息页 / 游戏页一直是同一块 560×464。 */
+export const MARIO_W = STAGE.w;
+export const MARIO_H = STAGE.h;
 
 type AnyRecord = Record<string, any>;
 
 export interface MarioGameOptions {
   container: HTMLElement;
-  heroArt?: Artwork | null;
 }
 
 export interface MarioGameHandle {
@@ -36,12 +36,6 @@ export const KEY_RIGHT = 39;
 export const KEY_DOWN = 40;
 export const KEY_SPACE = 32;
 export const KEY_SHIFT = 16;
-
-function nowMs(): number {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now();
-}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!target || typeof (target as HTMLElement).tagName !== 'string') return false;
@@ -102,29 +96,12 @@ export async function startMarioGame(opts: MarioGameOptions): Promise<MarioGameH
   }
 
   const game = new Constructor({ width: MARIO_W, height: MARIO_H }) as AnyRecord;
-  const hero = opts.heroArt ? heroFor(opts.heroArt) : null;
-  const palette = opts.heroArt ? opts.heroArt.palette : [];
 
-  // 主角绘制：用当前皮肤的鲸鱼娘取代 Mario；其余图块/敌人/道具全部保持原样。
+  // 主角绘制：用鲸鱼娘像素精灵取代 Mario；其余图块/敌人/道具全部保持原样。
   const drawer = game.PixelDrawer as AnyRecord;
   const originalDraw = drawer.drawThingOnContext as (ctx: CanvasRenderingContext2D, thing: AnyRecord) => void;
 
-  function frameFor(player: AnyRecord, now: number): HeroPose | null {
-    if (!hero) return null;
-    const moving = Math.abs(Number(player.keys && player.keys.run) || 0) > 0;
-    const sprinting = !!(player.keys && player.keys.sprint);
-    if (player.jumping || !player.resting) return hero.jump;
-    if (moving) {
-      const ms = Math.max(55, hero.runFrameMs * (sprinting ? 0.62 : 1));
-      const index = Math.floor(now / ms) % hero.run.length;
-      return hero.run[index];
-    }
-    const idleMs = Math.max(80, hero.idleFrameMs);
-    return hero.idle[Math.floor(now / idleMs) % hero.idle.length];
-  }
-
   function drawWhale(context: CanvasRenderingContext2D, player: AnyRecord): void {
-    if (!hero || !opts.heroArt) return;
     if (player.hidden || (player.opacity !== undefined && player.opacity < 0.02)) return;
     const unitsize = Number(game.unitsize) || 4;
     const width = Number(player.width) * unitsize;
@@ -132,29 +109,25 @@ export async function startMarioGame(opts: MarioGameOptions): Promise<MarioGameH
     if (!(width > 0) || !(height > 0)) return;
     const left = Number(player.left) || 0;
     const top = Number(player.top) || 0;
-    const centerX = left + width / 2;
-    const feetY = top + height;
-    const pose = frameFor(player, nowMs());
-    const bitmap = pose ? spriteBitmap(pose.sprite, palette, 1) : null;
-    if (!pose || !bitmap) return;
-
-    // 小形态盒 32×32，大形态盒 32×64；按高度把鲸鱼娘等比放进去（脚底对齐、水平居中）。
-    const fit = (height * 0.94) / Math.max(1, hero.boxH);
-    const boxW = hero.boxW * fit;
-    const dx = centerX - boxW / 2 + (pose.sx - hero.boxLeft) * fit;
-    const dy = feetY - (hero.boxBottom - pose.sy) * fit;
-    const dw = pose.sw * fit;
-    const dh = pose.sh * fit;
-    if (dw <= 0 || dh <= 0) return;
+    const centerX = Math.round(left + width / 2);
+    const feetY = Math.round(top + height);
+    // 精灵 1 像素 = 1 CSS px：小 24×32（对齐小马里奥 32 CSS 高）、大 48×64、蹲 48×44。
+    const frame = marioHeroFrame(Number(player.power) || 1, String(player.className || ''));
+    const bitmap = spriteBitmap(frame.sprite, frame.palette, 1);
+    if (!bitmap) return;
+    const sw = frame.sprite.w;
+    const sh = frame.sprite.h;
+    const dx = Math.round(centerX - sw / 2);
+    const dy = Math.round(feetY - sh);
 
     context.save();
-    if (!player.lookleft) {
-      // 素材朝左；人物朝右时绕中心水平镜像。
+    // 素材朝右（和原版马里奥一致）；Player.flipHoriz 表示朝左，朝左时绕中心镜像。
+    if (heroFacesLeft(player.flipHoriz, player.moveleft)) {
       context.translate(Math.round(centerX * 2), 0);
       context.scale(-1, 1);
     }
     context.imageSmoothingEnabled = false;
-    context.drawImage(bitmap, pose.sx, pose.sy, pose.sw, pose.sh, dx, dy, dw, dh);
+    context.drawImage(bitmap, 0, 0, sw, sh, dx, dy, sw, sh);
     context.restore();
   }
 

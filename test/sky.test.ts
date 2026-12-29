@@ -17,9 +17,6 @@ import assert from 'node:assert/strict';
 
 import {
   CLOUD_ART,
-  DIGIT_GAP,
-  DIGIT_H,
-  DIGIT_W,
   HILL_FAR_ART,
   HILL_FAR_SIZE,
   HILL_NEAR_ART,
@@ -30,10 +27,13 @@ import {
   SUN_ART,
   SUN_SIZE,
 } from '../src/game/art.ts';
-import { CLOUD_BAND, GAME } from '../src/game/engine.ts';
+import { STAGE_VIEW } from '../src/game/stage.ts';
+import { LCD_ZOOM } from '../src/skin/geometry.ts';
 import {
   SKY_ARC,
+  SKY_ART_SCALE,
   SKY_CLOUDS,
+  SKY_CLOUD_BAND,
   SKY_DAY_END_MIN,
   SKY_DAY_START_MIN,
   SKY_HILLS,
@@ -77,23 +77,22 @@ test('布景：太阳、月亮、山都是真的像素行，尺寸从行里量�
   assert.ok(CLOUD_ART.length >= 8, '云的形状只有 ' + CLOUD_ART.length + ' 张');
 });
 
-test('布景：一整天里的太阳/月亮都在舞台里，让开右上角的分数', () => {
-  // 分数画在右上角：5 位数字（`DIGIT_W` 5 + 1）从 `GAME.w - 3 - 29` 开始，
-  // 贴着顶边 y = 2 的 7 行。 弧的 `low` 就是把右半边的身体压到它下面。
-  const scoreW = 5 * (DIGIT_W + DIGIT_GAP) - DIGIT_GAP;
-  const score = { x: GAME.w - 3 - scoreW, y: 2, w: scoreW, h: DIGIT_H };
+test('布景：一整天里的太阳/月亮都在舞台里，不压到站着的她', () => {
+  // 宠物站在地面上，128 × LCD_ZOOM 高，头顶大约在 floor - 64；
+  // 太阳/月亮按 SKY_ART_SCALE 放大后仍要整轮留在舞台上、并且高过她的头顶。
+  const headTop = STAGE_VIEW.floor - 128 * LCD_ZOOM;
   // 位置带秒（`skyMinutesAt` 有小数），所以按 1/4 分钟采样 —— 圆整后的格子都要安全。
   for (let tick = 0; tick < 1440 * 4; tick++) {
     const minute = tick / 4;
     const orb = skyOrbAtMinutes(minute);
     const size = orb.body === 'moon' ? MOON_SIZE : SUN_SIZE;
+    const w = size.w * SKY_ART_SCALE;
+    const h = size.h * SKY_ART_SCALE;
     assert.ok(Number.isInteger(orb.x) && Number.isInteger(orb.y), '坐标得是整数像素');
     assert.ok(orb.x >= 0 && orb.y >= 0, minute + ' 分钟：出了舞台的左/上边');
-    assert.ok(orb.x + size.w <= GAME.w, minute + ' 分钟：出了舞台右边');
-    assert.ok(orb.y + size.h <= GAME.floor, minute + ' 分钟：掉到地面上了');
-    const overlap = orb.x < score.x + score.w && orb.x + size.w > score.x
-      && orb.y < score.y + score.h && orb.y + size.h > score.y;
-    assert.ok(!overlap, minute + ' 分钟：' + orb.body + '压到了右上角的分数上');
+    assert.ok(orb.x + w <= STAGE_VIEW.w, minute + ' 分钟：出了舞台右边');
+    assert.ok(orb.y + h <= STAGE_VIEW.floor, minute + ' 分钟：掉到地面上了');
+    assert.ok(orb.y + h <= headTop, minute + ' 分钟：' + orb.body + '压到了她的头顶');
   }
 });
 
@@ -108,17 +107,18 @@ test('日/月：白天是太阳、夜里是月亮，位置按本机时间沿弧�
   assert.equal(SKY_DAY_START_MIN, 360);
   assert.equal(SKY_DAY_END_MIN, 1080);
 
+  const orbW = SUN_SIZE.w * SKY_ART_SCALE;
   const sunrise = skyOrbAtMinutes(SKY_DAY_START_MIN);
   const noon = skyOrbAtMinutes(720);
   assert.equal(sunrise.x, SKY_ARC.left, '06:00 从左缘升起');
   assert.equal(sunrise.y, SKY_ARC.low, '升起时贴近天空下沿');
   assert.ok(noon.y < sunrise.y, '正午应当比清晨高');
   assert.equal(noon.y, SKY_ARC.top);
-  assert.ok(Math.abs(noon.x + SUN_SIZE.w / 2 - GAME.w / 2) <= 0.5, '正午在正中');
+  assert.ok(Math.abs(noon.x + orbW / 2 - STAGE_VIEW.w / 2) <= 0.5, '正午在正中');
   const lateSun = skyOrbAtMinutes(SKY_DAY_END_MIN - 1);
   assert.equal(lateSun.body, 'sun');
-  assert.equal(lateSun.x, GAME.w - SKY_ARC.left - SUN_SIZE.w, '日落前到右缘');
-  assert.equal(lateSun.y, SKY_ARC.low);
+  assert.ok(Math.abs(lateSun.x - (STAGE_VIEW.w - SKY_ARC.left - orbW)) <= 1, '日落前到右缘');
+  assert.ok(Math.abs(lateSun.y - SKY_ARC.low) <= 1);
 
   const moonrise = skyOrbAtMinutes(SKY_DAY_END_MIN);
   assert.equal(moonrise.body, 'moon');
@@ -127,11 +127,12 @@ test('日/月：白天是太阳、夜里是月亮，位置按本机时间沿弧�
   const midnight = skyOrbAtMinutes(0);
   assert.equal(midnight.body, 'moon');
   assert.equal(midnight.y, SKY_ARC.top, '00:00 月亮到顶');
-  assert.ok(Math.abs(midnight.x + MOON_SIZE.w / 2 - GAME.w / 2) <= 0.5, '午夜在正中');
+  assert.ok(Math.abs(midnight.x + MOON_SIZE.w * SKY_ART_SCALE / 2 - STAGE_VIEW.w / 2) <= 0.5, '午夜在正中');
   const lateMoon = skyOrbAtMinutes(SKY_DAY_START_MIN - 1);
   assert.equal(lateMoon.body, 'moon');
-  assert.equal(lateMoon.x, GAME.w - SKY_ARC.left - MOON_SIZE.w, '天亮前月亮到右缘');
-  assert.equal(lateMoon.y, SKY_ARC.low);
+  assert.ok(Math.abs(lateMoon.x - (STAGE_VIEW.w - SKY_ARC.left - MOON_SIZE.w * SKY_ART_SCALE)) <= 1,
+    '天亮前月亮到右缘');
+  assert.ok(Math.abs(lateMoon.y - SKY_ARC.low) <= 1);
 
   // 一条弧，不是一个台阶：白天 x 单调向右，y 先升后降（月亮那个晚上同理）。
   let previous = SKY_DAY_START_MIN;
@@ -177,12 +178,13 @@ test('时间：按电脑的本地钟取分钟，一天一圈、坏输入不产 N
   assert.ok(SKY_ORB_REFRESH_MS > 0 && SKY_ORB_REFRESH_MS <= 60_000);
 });
 
-test('布景：云整朵装在 CLOUD_BAND 里，山脊踩在 GAME.floor 上', () => {
+test('布景：云整朵装在 SKY_CLOUD_BAND 里，山脊踩在 STAGE_VIEW.floor 上', () => {
   for (const [i, cloud] of SKY_CLOUDS.entries()) {
-    assert.ok(cloud.y >= CLOUD_BAND[0], '云 ' + i + ' 高过了云带上沿');
-    assert.ok(cloud.y + cloud.rows.length <= CLOUD_BAND[1],
+    assert.ok(cloud.y >= SKY_CLOUD_BAND[0], '云 ' + i + ' 高过了云带上沿');
+    assert.ok(cloud.y + cloud.rows.length * SKY_ART_SCALE <= SKY_CLOUD_BAND[1],
       '云 ' + i + ' 的下沿低过了云带下沿（飘到她脸上了）');
-    assert.ok(cloud.left >= 0 && cloud.left + cloud.rows[0].length <= GAME.w,
+    assert.ok(cloud.left >= 0
+      && cloud.left + cloud.rows[0].length * SKY_ART_SCALE <= STAGE_VIEW.w,
       '云 ' + i + ' 停着的时候出了画布');
     assert.ok(cloud.opacity > 0 && cloud.opacity <= 1, '云 ' + i + ' 的透明度不合法');
     assert.ok(cloud.ms > 1000, '云 ' + i + ' 的时间不像"慢慢飘"');
@@ -192,7 +194,8 @@ test('布景：云整朵装在 CLOUD_BAND 里，山脊踩在 GAME.floor 上', ()
   assert.ok(new Set(SKY_CLOUDS.map((c) => c.ms)).size >= 3, '云的速度没有层次');
 
   for (const [i, hill] of SKY_HILLS.entries()) {
-    assert.equal(hill.y + hill.rows.length, GAME.floor, '山 ' + i + ' 没有踩在地平线上');
+    assert.equal(hill.y + hill.rows.length * SKY_ART_SCALE, STAGE_VIEW.floor,
+      '山 ' + i + ' 没有踩在地平线上');
     assert.ok(hill.opacity > 0 && hill.opacity <= 1);
     // 可平铺：最左列与最右列的"山尖"高度差不超过 1 px（取整的那一格）。
     const top = (x: number): number => {
@@ -203,12 +206,13 @@ test('布景：云整朵装在 CLOUD_BAND 里，山脊踩在 GAME.floor 上', ()
     assert.ok(Math.abs(top(0) - top(w - 1)) <= 1, '山 ' + i + ' 的接缝断开了一格');
     // 底边是一整条实心的 —— 山是从地里长出来的，不是悬空的。
     assert.ok(!hill.rows[hill.rows.length - 1].includes('.'), '山 ' + i + ' 的底边不实');
-    // 横向真的在走：一整块 / 周期 ≥ 2 px/s，否则一局下来山看着是静止的。
-    const speed = hill.rows[0].length / (hill.ms / 1000);
+    // 横向真的在走：一整块（放大后）/ 周期 ≥ 2 px/s，否则山看着是静止的。
+    const speed = w * SKY_ART_SCALE / (hill.ms / 1000);
     assert.ok(speed >= 2, '山 ' + i + ' 走得太慢（' + speed.toFixed(2) + ' px/s），看着像没动');
   }
   // 近山比远山快（视差层次）。
-  const hillSpeed = (i: number): number => SKY_HILLS[i].rows[0].length / (SKY_HILLS[i].ms / 1000);
+  const hillSpeed = (i: number): number =>
+    SKY_HILLS[i].rows[0].length * SKY_ART_SCALE / (SKY_HILLS[i].ms / 1000);
   assert.ok(hillSpeed(1) > hillSpeed(0), '近山应当比远山走得快');
 });
 

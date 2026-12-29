@@ -131,7 +131,7 @@ test('geometry: the face keeps maxOffset === padX and the canvas is face + headr
   assert.ok(FACE.padX > 0 && FACE.baseY > 0, 'a face with no headroom cannot carry dx/dy');
   assert.ok(FACE.canvasW > FACE.size && FACE.canvasH > FACE.size);
   assert.equal(LIVE_ZOOM, 1 / 2);
-  assert.equal(LCD_ZOOM, 1 / 4);
+  assert.equal(LCD_ZOOM, 1 / 2);
   assert.equal(RESIDENT_ZOOM, 1 / 8);
 });
 

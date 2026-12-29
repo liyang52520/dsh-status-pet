@@ -5,8 +5,10 @@
 // 可见的卡顿。 挡住它的不是"优化渲染"，是**让渲染压根不发生**，而那又只取决于一件事：
 // 选择器与派生值在输入没变时给出**同一个值**。 这个文件把那条规则钉死在纯函数上：
 //
-//   · 选择器只回原始值（`legacy.partial` 每个 token 都换引用，kind 不换）；
-//   · 工具 / 等待 / 事实在**内容**没变时保持同一个引用（新对象 = 下游被无意义惊动）；
+//   · 流式选择器只回原始值（blocks 每个 token 都换引用，kind 不换）；
+//   · 工具选择器用 `sameTools` 作为 `useChat` 的 equality：内容没变时 hook 保留
+//     上一份数组，不把新数组交给下游；
+//   · 等待 / 事实在**内容**没变时保持同一个引用（新对象 = 下游被无意义惊动）；
 //   · `facts.now` 只在那一次"带开始时间的调用"里参与派生 —— 否则每毫秒都会换签名；
 //   · 形状守卫的归一化结果与 V4 之前**逐例相同**（这里复刻了老实现来对拍）。
 
@@ -15,38 +17,66 @@ import assert from 'node:assert/strict';
 
 import {
   buildFacts, memoFacts, memoValue, needsNow, normalizeStreamKind, samePending,
-  sameSeatInputs, sameTools, toPendingFact, toRunningTools, toStreamKind, toStreamKindRaw,
+  sameSeatInputs, sameTools, selectRunningTools, selectStreamRaw, toPendingFact,
+  toRunningTools, toStreamKind, toStreamKindRaw,
 } from '../src/view/seat.ts';
 import type { FactsSlot, MemoSlot, SeatInputs } from '../src/view/seat.ts';
 import type { RunningToolFact } from '../src/behavior/facts.ts';
 
-// ── 模拟 store 的形状 ──
+// ── 模拟 DSH 0.4 的 ChatSnapshot 形状（keyed nodes + timeline + locations） ──
 
-/** DockPet 传进 `useChat` 的那个选择器就是这么读的（模块级常量，闭包无关）。 */
-function selectStream(chat: { legacy: { partial: unknown } } | null | undefined): string | null {
-  return chat && chat.legacy ? toStreamKindRaw(chat.legacy.partial) : null;
+interface TestNode {
+  kind: string;
+  data: unknown;
 }
 
-/** 一份会话快照：`partial` 每个 token 换一个新对象，`runningCalls` 是 store 自己的。 */
-function chat(partial: unknown, runningCalls: unknown = []): { legacy: { partial: unknown; runningCalls: unknown } } {
-  return { legacy: { partial, runningCalls } };
+function assistantStep(
+  status: 'running' | 'settled' | 'interrupted',
+  blocks: readonly unknown[],
+  turn = 1,
+  step = 1,
+): TestNode {
+  return { kind: 'assistant-step', data: { status, blocks, turn, step, time: 1 } };
 }
 
-/** 一个流式文本块的第 n 个 token。 */
-function token(n: number): unknown {
-  return { blocks: [{ id: 'b0', kind: 'text', text: '字'.repeat(n) }] };
+function toolNode(root: unknown): TestNode {
+  return { kind: 'tool-call', data: { root } };
+}
+
+interface ChatSpec {
+  readonly nodes?: Record<string, TestNode>;
+  readonly turnOrder?: readonly number[];
+  readonly byTurn?: Record<number, readonly string[]>;
+}
+
+/** 最小可用的当前 ChatSnapshot：最新 turn → locations.getTurn → nodes.get。 */
+function chat(spec: ChatSpec = {}) {
+  const nodes = spec.nodes ?? {};
+  const keys = Object.keys(nodes);
+  const turnOrder = spec.turnOrder ?? [1];
+  const byTurn = spec.byTurn ?? { 1: keys };
+  return {
+    timeline: { turnOrder },
+    locations: { getTurn: (turn: number) => byTurn[turn] ?? [] },
+    nodes: { get: (key: string) => nodes[key], values: () => keys.map((key) => nodes[key]) },
+  };
+}
+
+/** 一个流式文本块的第 n 个 token：每个 n 都是全新的 node / blocks / block。 */
+function tokenChat(n: number) {
+  return chat({ nodes: { a: assistantStep('running', [{ kind: 'text', text: '字'.repeat(n) }]) } });
 }
 
 // ── 选择器：只回原始值 ──
 
-test('stream selector: 300 个 token 换 300 次 partial，选择器的值一次都不翻', () => {
-  let value = selectStream(chat(token(0)));
+test('stream selector: 300 个 token 换 300 次 blocks，选择器的值一次都不翻', () => {
+  let value = selectStreamRaw(tokenChat(0));
   assert.equal(value, 'text');
   assert.equal(typeof value, 'string', '选择器必须只回原始值');
 
   for (let n = 1; n <= 300; n++) {
-    // 每个 token：新的 partial、新的 blocks 数组、新的 block、新的字符串。
-    const next = selectStream(chat(token(n)));
+    // 每个 token：新的 node、新的 blocks 数组、新的 block、新的字符串。
+    const next = selectStreamRaw(tokenChat(n));
     // store 的订阅比较就是这一句（Object.is）—— 它不翻，DockPet 就不重渲染。
     assert.ok(Object.is(value, next), `第 ${n} 个 token 让选择器的值翻了`);
     value = next;
@@ -58,8 +88,8 @@ test('stream selector: 只有 block 类型真的换了才翻', () => {
   const seen: Array<string | null> = [];
   for (const kind of ['reasoning', 'text', 'tool-call']) {
     // 同一个 kind 里夹一个 token 变化，值必须不变。
-    const a = selectStream(chat({ blocks: [{ kind, text: 'a' }] }));
-    const b = selectStream(chat({ blocks: [{ kind, text: 'a'.repeat(500) }] }));
+    const a = selectStreamRaw(chat({ nodes: { a: assistantStep('running', [{ kind, text: 'a' }]) } }));
+    const b = selectStreamRaw(chat({ nodes: { a: assistantStep('running', [{ kind, text: 'a'.repeat(500) }]) } }));
     assert.ok(Object.is(a, b));
     seen.push(a);
   }
@@ -67,10 +97,43 @@ test('stream selector: 只有 block 类型真的换了才翻', () => {
   assert.equal(normalizeStreamKind(seen[0]), 'reasoning');
 });
 
-test('stream selector: 只看最后一个 block', () => {
-  const partial = { blocks: [{ kind: 'reasoning' }, { kind: 'tool-call' }] };
-  assert.equal(selectStream(chat(partial)), 'tool-call');
-  assert.equal(normalizeStreamKind(selectStream(chat(partial))), 'tool-call');
+test('stream selector: 只看最后一个 block、只认 running、只看最新 turn', () => {
+  const last = chat({ nodes: { a: assistantStep('running', [{ kind: 'reasoning' }, { kind: 'tool-call' }]) } });
+  assert.equal(selectStreamRaw(last), 'tool-call');
+  assert.equal(normalizeStreamKind(selectStreamRaw(last)), 'tool-call');
+
+  assert.equal(selectStreamRaw(chat({ nodes: { a: assistantStep('settled', [{ kind: 'text' }]) } })), null);
+  assert.equal(selectStreamRaw(chat()), null);
+  assert.equal(selectStreamRaw(null), null);
+
+  // 最新 turn 只有用户消息：更早 turn 里残留的 running 不算当前流式。
+  const older = chat({
+    turnOrder: [1, 2],
+    byTurn: { 1: ['a'], 2: ['b'] },
+    nodes: {
+      a: assistantStep('running', [{ kind: 'text' }], 1, 1),
+      b: { kind: 'user', data: {} },
+    },
+  });
+  assert.equal(selectStreamRaw(older), null);
+
+  // 最新 turn 里的 streaming step 才是当前流式。
+  const live = chat({
+    turnOrder: [1, 2],
+    byTurn: { 1: ['a'], 2: ['b'] },
+    nodes: {
+      a: assistantStep('running', [{ kind: 'text' }], 1, 1),
+      b: assistantStep('running', [{ kind: 'reasoning' }], 2, 1),
+    },
+  });
+  assert.equal(selectStreamRaw(live), 'reasoning');
+});
+
+test('stream selector: 没有 timeline/locations 时退回 nodes.values，形状坏了也不抛', () => {
+  const fallback = { nodes: { values: () => [assistantStep('running', [{ kind: 'reasoning' }])] } };
+  assert.equal(selectStreamRaw(fallback), 'reasoning');
+  assert.equal(selectStreamRaw({}), null);
+  assert.equal(selectStreamRaw({ nodes: { values: () => 'not-an-array' } }), null);
 });
 
 // ── 形状守卫：与 V4 之前逐例相同 ──
@@ -219,22 +282,72 @@ test('facts: 只有"带开始时间的调用在跑"时 now 才参与派生（{se
   assert.equal(live.facts.now, 2000);
 });
 
-test('tools: 内容相等就复用同一个数组引用（引用没变时连解析都不做）', () => {
-  let slot: MemoSlot<RunningToolFact[]> | null = null;
-  const raw = (n: number) => [{ name: 'bash', phase: 'start', rawArguments: '{"command":"ls ' + n + '"}' }];
+test('tools: 新的 tool-call 节点 → RunningToolFact，结果、空名和坏形状都跳过', () => {
+  const preparing = { phase: 'preparing', name: 'read', turn: 1, step: 1, time: 10, subCalls: [{}] };
+  const started = {
+    phase: 'start', name: 'bash', argsRaw: '{"command":"ls"}',
+    turn: 1, step: 1, time: 11, subCalls: [],
+  };
+  const settled = { kind: 'tool-result', callId: 'c1', name: 'grep', subCalls: [] };
+  const tools = selectRunningTools(chat({
+    nodes: {
+      p: toolNode(preparing),
+      s: toolNode(started),
+      done: toolNode(settled),
+      nameless: toolNode({ ...started, name: '' }),
+      malformed: { kind: 'tool-call', data: 'nope' },
+      unrelated: assistantStep('running', [{ kind: 'text' }]),
+    },
+  }));
+  assert.deepEqual(tools, [
+    { name: 'read', phase: 'preparing', argsRaw: undefined, turn: 1, step: 1, time: 10, subCalls: 1 },
+    { name: 'bash', phase: 'start', argsRaw: '{"command":"ls"}', turn: 1, step: 1, time: 11, subCalls: 0 },
+  ]);
 
-  slot = memoValue(slot, raw(1), () => toRunningTools(raw(1)), sameTools);
-  const tools = slot.value;
-  assert.equal(tools.length, 1);
+  // 最新 turn 只看自己的节点；更早 turn 里残留的 running 工具不算现在的活。
+  const older = chat({
+    turnOrder: [1, 2],
+    byTurn: { 1: ['t'], 2: ['u'] },
+    nodes: { t: toolNode(started), u: { kind: 'user', data: {} } },
+  });
+  assert.deepEqual(selectRunningTools(older), []);
+  const live = chat({
+    turnOrder: [1, 2],
+    byTurn: { 1: [], 2: ['t'] },
+    nodes: { t: toolNode(started) },
+  });
+  assert.equal(selectRunningTools(live)[0].name, 'bash');
 
-  // store 换了一个**内容相同**的数组。
-  slot = memoValue(slot, raw(1), () => toRunningTools(raw(1)), sameTools);
-  assert.equal(slot.value, tools, '内容相同却换了引用');
+  // 没有 timeline/locations 时退回 nodes.values。
+  const fallback = { nodes: { values: () => [toolNode(started)] } };
+  assert.equal(selectRunningTools(fallback)[0].name, 'bash');
+  assert.deepEqual(selectRunningTools(null), []);
+  assert.deepEqual(selectRunningTools({}), []);
+});
 
-  // 内容真的变了：新数组。
-  slot = memoValue(slot, raw(2), () => toRunningTools(raw(2)), sameTools);
-  assert.notEqual(slot.value, tools);
-  assert.equal(slot.value[0].argsRaw, '{"command":"ls 2"}');
+test('tools: useChat 选择器 + sameTools 让内容相同的帧保留同一个数组引用', () => {
+  const root = (name: string) => ({
+    phase: 'start', name, argsRaw: '{"command":"ls"}',
+    turn: 1, step: 1, time: 11, subCalls: [],
+  });
+  const first = selectRunningTools(chat({ nodes: { t: toolNode(root('bash')) } }));
+  assert.equal(first.length, 1);
+
+  // 新快照 → selector 每次都建新数组；hook 的 equality（sameTools）判定内容相同，
+  // 保留上一份选择结果（useSyncExternalStoreWithSelector 的行为）。
+  let selected = first;
+  for (let n = 0; n < 300; n++) {
+    const next = selectRunningTools(chat({ nodes: { t: toolNode(root('bash')) } }));
+    assert.notEqual(next, first, 'selector 本身返回了新数组');
+    if (!sameTools(selected, next)) selected = next;
+  }
+  assert.equal(selected, first, '内容相同却换了引用，hook 会把新数组交给下游');
+
+  // 内容真的变了：equality 判定不等，接受新数组。
+  const changed = selectRunningTools(chat({ nodes: { t: toolNode(root('read')) } }));
+  assert.equal(sameTools(selected, changed), false);
+  selected = changed;
+  assert.equal(selected[0].name, 'read');
 });
 
 test('memoValue: 输入引用没变时**不调用** make（稳态零分配）', () => {

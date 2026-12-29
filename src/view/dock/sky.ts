@@ -16,9 +16,10 @@
 
 import { React, h } from '../../platform/deps.ts';
 import type { CSSProperties } from 'react';
-import { GAME } from '../../game/engine.ts';
+import { STAGE_VIEW } from '../../game/stage.ts';
 import { MOON_ART, MOON_SIZE, SUN_ART, SUN_SIZE } from '../../game/art.ts';
 import {
+  SKY_ART_SCALE,
   SKY_CLOUDS,
   SKY_HILLS,
   SKY_ORB_MS,
@@ -38,11 +39,11 @@ function css(value: Record<string, string | number>): CSSProperties {
   return value as unknown as CSSProperties;
 }
 
-/** 云从屏幕右边（`GAME.w + 2`）出发，走到自己整朵出了左边。 两个数都用 px
+/** 云从屏幕右边（`STAGE_VIEW.w + 2`）出发，走到自己整朵出了左边。 两个数都用 px
  *  写在自定义属性里 —— 关键帧里再算 `100%` 会变成**元素自己**的宽，不是舞台的宽。 */
 function flight(left: number, width: number): Record<string, string> {
   return {
-    '--status-pet-sky-from': (GAME.w + 2) + 'px',
+    '--status-pet-sky-from': (STAGE_VIEW.w + 2) + 'px',
     '--status-pet-sky-to': -(left + width + 2) + 'px',
   };
 }
@@ -67,19 +68,21 @@ export function SkyLayer() {
   const orbSize = orb.body === 'moon' ? MOON_SIZE : SUN_SIZE;
 
   const hills = SKY_HILLS.map((hill, i) => {
-    const w = hill.rows[0].length;
+    const tileW = hill.rows[0].length * SKY_ART_SCALE;
+    const tileH = hill.rows.length * SKY_ART_SCALE;
     return h('div', {
       key: 'hill' + i,
       className: 'status-pet-sky-hill',
       style: css({
         top: hill.y + 'px',
-        width: (GAME.w + w) + 'px',
-        height: hill.rows.length + 'px',
+        width: (STAGE_VIEW.w + tileW) + 'px',
+        height: tileH + 'px',
         backgroundImage: 'url("' + sceneryUrl(hill.rows) + '")',
+        backgroundSize: tileW + 'px ' + tileH + 'px',
         opacity: hill.opacity,
         animationDuration: hill.ms + 'ms',
         animationDelay: skyPhaseDelay(hill.ms, clock.elapsed) + 'ms',
-        '--status-pet-sky-tile': w + 'px',
+        '--status-pet-sky-tile': tileW + 'px',
       }),
     });
   });
@@ -90,7 +93,8 @@ export function SkyLayer() {
   // 再压上去。 屏顶在舞台上方 SCREEN_PAD_Y px，所以云在舞台第 y 行，要看的是
   // 屏底色里第 SCREEN_PAD_Y + y 行（background-size 是整块屏的高度，见 THEME）。
   const veils = SKY_CLOUDS.map((cloud, i) => {
-    const w = cloud.rows[0].length;
+    const w = cloud.rows[0].length * SKY_ART_SCALE;
+    const cloudH = cloud.rows.length * SKY_ART_SCALE;
     const mask = 'url("' + silhouetteUrl(cloud.rows) + '")';
     return h('div', {
       key: 'veil' + i,
@@ -99,7 +103,7 @@ export function SkyLayer() {
         left: cloud.left + 'px',
         top: cloud.y + 'px',
         width: w + 'px',
-        height: cloud.rows.length + 'px',
+        height: cloudH + 'px',
         backgroundPosition: '0 ' + -(SCREEN_PAD_Y + cloud.y) + 'px',
         maskImage: mask,
         WebkitMaskImage: mask,
@@ -111,7 +115,8 @@ export function SkyLayer() {
   });
 
   const clouds = SKY_CLOUDS.map((cloud, i) => {
-    const w = cloud.rows[0].length;
+    const w = cloud.rows[0].length * SKY_ART_SCALE;
+    const cloudH = cloud.rows.length * SKY_ART_SCALE;
     return h('div', {
       key: 'cloud' + i,
       className: 'status-pet-sky-cloud',
@@ -119,7 +124,7 @@ export function SkyLayer() {
         left: cloud.left + 'px',
         top: cloud.y + 'px',
         width: w + 'px',
-        height: cloud.rows.length + 'px',
+        height: cloudH + 'px',
         backgroundImage: 'url("' + sceneryUrl(cloud.rows) + '")',
         opacity: cloud.opacity,
         animationDuration: cloud.ms + 'ms',
@@ -138,8 +143,8 @@ export function SkyLayer() {
       style: css({
         left: orb.x + 'px',
         top: orb.y + 'px',
-        width: orbSize.w + 'px',
-        height: orbSize.h + 'px',
+        width: orbSize.w * SKY_ART_SCALE + 'px',
+        height: orbSize.h * SKY_ART_SCALE + 'px',
         backgroundImage: 'url("' + sceneryUrl(orbArt) + '")',
         animationDelay: skyPhaseDelay(SKY_ORB_MS, clock.elapsed) + 'ms',
       }),

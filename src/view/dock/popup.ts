@@ -20,8 +20,8 @@
 //             she is playing right now.  Nothing invented.
 //   C 游戏  → 原版完整 Super Mario Bros 复刻（FullScreenMario，MIT）：32 关地图、
 //             板栗仔/乌龟/食人花/炮弹、蘑菇/火焰花/无敌星/金币、大小形态与火球、分数/
-//             生命/倒计时全部原版；屏幕放大到 560×464 保证人物和场景比例。 只把主角换成
-//             当前皮肤的鲸鱼娘（src/platform/fullscreen-mario.ts）。
+//             生命/倒计时全部原版；舞台本来就是 560×464（游戏窗），不会点开才变大。
+//             只把主角换成当前皮肤的鲸鱼娘（src/platform/fullscreen-mario.ts）。
 //
 // There are no care meters: 饱食 / 心情 were taken off the device, and feeding
 // (which lived on the 饱食 bar) went with them.  Petting is the one interaction
@@ -37,9 +37,9 @@
 // `prefers-reduced-motion` keeps her in the middle: that is the one switch that
 // turns the walk off entirely.
 //
-// Geometry: the screen is the fixed-width line box plus a bezel, so the panel
-// keeps the width it always had, and the pet inside shrinks (LCD_ZOOM) to make
-// room for the info page, the game and the keys.
+// Geometry: the stage is always the game window's 560×464 (see game/stage.ts), so
+// the panel opens at that size once and never resizes when flipping pages or
+// starting the game; the line box under the stage shares the width.
 
 import { React, h } from '../../platform/deps.ts';
 import { LCD_ZOOM } from '../../skin/geometry.ts';
@@ -112,7 +112,7 @@ export function DockPopup(props: {
   React.useEffect(() => onSkinChange(() => setSkinRev((rev) => rev + 1)), []);
 
   const skin = bestSkin();
-  // 全身那一张画按 1:4 → 32 CSS px 的画 —— 只有一张脸了，没有退路。
+  // 全身那一张画按 1:1 → 160 CSS px 的画（舞台已经是游戏窗大小）。
   const lcdZoom = LCD_ZOOM;
   // 走路动作也来自她自己的库；没有迈腿动作的皮肤就不走（见 skin/walk.ts）。
   // `skinRev` 是依赖：artwork chunk 落地时皮肤**名字**没变，但库从空变成了有。
@@ -125,7 +125,7 @@ export function DockPopup(props: {
   // 但两个驱动都只在这一层闭包里用它，所以先声明。
   const stageRef = React.useRef<HTMLDivElement | null>(null);
 
-  // ── 游戏：完整 FullScreenMario（32 关）自适应 560×464 大窗；只把主角换成鲸鱼娘 ──
+  // ── 游戏：完整 FullScreenMario（32 关）直接铺满 560×464 舞台；只把主角换成鲸鱼娘 ──
   const gameHostRef = React.useRef<HTMLDivElement | null>(null);
   const gameHandleRef = React.useRef<MarioGameHandle | null>(null);
   const [gameLoading, setGameLoading] = React.useState(false);
@@ -139,7 +139,7 @@ export function DockPopup(props: {
     let cancelled = false;
     setGameLoading(true);
     setGameError(false);
-    startMarioGame({ container: host, heroArt: documentOf(skin.name) })
+    startMarioGame({ container: host })
       .then((handle) => {
         if (cancelled) {
           handle.destroy();
@@ -443,7 +443,7 @@ export function DockPopup(props: {
 
   return h('div', {
     ref: props.panelRef,
-    className: 'status-pet-popup' + (page === 'game' ? ' game-open' : ''),
+    className: 'status-pet-popup',
     role: 'dialog',
     'aria-modal': 'true',
     tabIndex: -1,

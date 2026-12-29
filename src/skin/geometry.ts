@@ -64,7 +64,7 @@ export function residentCanvasZoom(boxZoom: number): number {
   return boxZoom / RESIDENT_CROP;
 }
 
-/** 弹窗里那块「液晶」的缩放。 拓麻歌子的屏幕本来就小，缩小之后液晶才有地方放仪表、
- *  信息页和字幕 —— 所以那里的宠物是 **32 CSS px 的画**（128 的全身脸按 1:4 缩，
- *  仍然是整数比，`pixelated` 依旧一格一像素）。 */
-export const LCD_ZOOM = 1 / 4;
+/** 弹窗里那块「液晶」的缩放。 弹窗舞台是游戏窗的 1/3（约 187×155 CSS px），
+ *  所以那里的宠物是 **80 CSS px 的画**（128 的全身脸按 1:2，整数倍缩小，
+ *  `pixelated` 依旧一格像素）。 */
+export const LCD_ZOOM = 1 / 2;

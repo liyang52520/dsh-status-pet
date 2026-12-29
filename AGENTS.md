@@ -11,7 +11,7 @@ DSH 客户端插件：作曲家 dock 最左边一只像素鲸鱼娘，**只演�
 | 层 | 位置 | 画什么 |
 |---|---|---|
 | Resident | dock 最左 | 128 px 全身像按 `RESIDENT_ZOOM = 1/8` → **20 CSS px 盒子**；盒子只透画布中间 `RESIDENT_CROP = 3/5`（画布实际 33.33 px），用 `smooth` 而非 `pixelated` |
-| Peek | 点击弹窗 | 同一张画按 `LCD_ZOOM = 1/4` → 32 CSS px；游戏页自绘等大 canvas（`GAME.h` 高） |
+| Peek | 点击弹窗 | 同一张画按 `LCD_ZOOM = 1/2` → 80 CSS px 画布；舞台是游戏窗的 1/3（`STAGE_VIEW` ≈ 187×155）。 |
 | Workshop | 设置 → 宠物 | 皮肤卡；状态/动作两视图，缩略图 `LIVE_ZOOM = 1/2` → 80 CSS px |
 
 ## 命令
@@ -78,9 +78,11 @@ vendor/fullscreenmario/  完整 Super Mario Bros 复刻 FullScreenMario（MIT，
    （≈3.3 CSS px；60 帧采样比旧 4 帧多露出了动作中段，被切动作由 51 个增至 69 个，
    再加摔倒趴地变成 70 个，最狠一刀不变）。
    `test/artwork.test.ts` 钉住 `clipped ≤ 70`、`worst ≤ 16`、`widest > half`。
-3. **弹窗是正方形 147 × 147。** 高度从 `GAME.h` 长出来，宽度由字幕框撑开；`POPUP_METRICS`
-   （`platform/theme.ts`）是唯一出处，CSS 由它拼、`popupSize()` 复算，`test/game.test.ts`
-   断言 `w === h` 且 `stageH === GAME.h`。**改 `GAME.h` 必须重解 `lineW`**（现在是 120）。
+3. **弹窗从打开起就是游戏窗比例的 1/3，翻页 / 点 C 绝不变尺寸。** 逻辑游戏窗是
+   `STAGE` 560×464，弹窗舞台按 `STAGE_ZOOM = 3` 显示为 `STAGE_VIEW`（约 187×155，
+   面板约 214×227），宽度由同宽的字幕框撑开；`POPUP_METRICS`（`platform/theme.ts`）
+   是唯一出处，CSS 由它拼、`popupSize()` 复算，`test/game.test.ts` 断言
+   `stageW/stageH === STAGE_VIEW`、且 THEME 里没有 `.game-open` 那套"点开游戏突然放大"的规则。
 4. **面板不许因翻页/换行变尺寸**：舞台定高，信息页与游戏页都用 `visibility` 藏宠物而不是卸载
    （卸载会重绑 surface、动画从头来）。
 5. **素材只有一张脸。** 每帧一个 `Drawing`（`art` 必填，就是整个 128 px 角色），
@@ -89,9 +91,11 @@ vendor/fullscreenmario/  完整 Super Mario Bros 复刻 FullScreenMario（MIT，
 6. **弹窗只被 `createPortal` 卡住。** `POPUP_OK = !!createPortal && React.useState`，
    **绝不**依赖 primitives 的某个导出（0.2.2-alpha.2 删 `useAnchoredPosition` 就是这样把点击
    打死的）。定位与外点关闭是本插件自己的 `view/dock/anchor.ts`。`test/deps.test.ts` 钉住。
-7. **选择器必须引用稳定。** `useChat` 是 store 订阅：只选 store 自己的子对象或原始值，
-   不选 `legacy.partial`（每个 token 换身份），不订阅 `legacy.turnTimings`。派生值按输入
-   身份 memo，否则流式时 dock 每 token 重渲染。
+7. **选择器必须引用稳定。** `useChat` 是 store 订阅：流式只选原始值（当前 `ChatSnapshot`
+   里 running assistant 的最后一块 `kind`，不选每 token 换身份的 `blocks`），运行中的工具
+   用派生数组 + `sameTools` equality 保留旧引用——DSH 0.4 用 keyed nodes/timeline，
+   `legacy.partial` 已在 0.3.0-rc.2 移除，不订阅 `legacy.turnTimings`。派生值按输入身份
+   memo，否则流式时 dock 每 token 重渲染。
 8. **改输入的人负责 `wake()`。** 限期时钟只认 deadline；状态 ref、皮肤事件、roam hold、
    `ResizeObserver` 改了输入就必须调 surface/驱动的 `wake()`，否则它会睡到本来该醒的时刻。
 9. **文案契约。** zh/en 键集必须一致（3192 条台词 + UI 字典）；池 ↔ 字典双射；每条台词在
@@ -106,10 +110,14 @@ vendor/fullscreenmario/  完整 Super Mario Bros 复刻 FullScreenMario（MIT，
     chunk（`tools/build-mario-chunk.mjs`，`pnpm build` 生成）。 规则、关卡、怪物、道具、碰撞手感全部
     用它的原版实现，不要在 `src/game/engine.ts`（旧的简化移植，保留给天空尺寸/旧测试）上再加玩法；
     要改游戏表现只能动宿主适配 `src/platform/fullscreen-mario.ts` 或换 vendor 版本。
-    游戏窗是 560×464（NES 256×232 ×2，宽 560 才显示 LIVES），C 页时面板居中放大（`.game-open`，
-    见 theme.ts），保证人物与场景的 NES 原比例。 唯一换掉的是主角：拦截 `PixelDrawer.drawThingOnContext`，
-    跳过 Mario、按 `Player` 的 32×32（小）/32×64（大）盒画当前皮肤的鲸鱼娘（`hero.ts` 取帧，素材朝左，
-    `lookleft=false` 时镜像）；`jump/run/idle` 分别取 jump/run/idle 姿势，死/星等原版逻辑照常。
+    游戏逻辑窗是 560×464（NES 256×232 ×2，宽 560 才显示 LIVES，`STAGE`），弹窗舞台显示
+    成它的 1/3（`STAGE_VIEW`），游戏画布仍按 560×464 渲染再 `transform:scale(1/3)` 缩小；
+    面板打开就是这个尺寸，点 C 只换舞台里的内容、不再突然放大。
+    唯一换掉的是主角：拦截 `PixelDrawer.drawThingOnContext`，
+    跳过 Mario、按原版马里奥的屏幕高度画鲸鱼娘专用像素精灵（`game/mario-hero.ts`，以现有动作帧为参考图
+    交给生图模型后离线压成 14 色像素：小 24×32 / 大 48×64 / 蹲 48×44 / 倒地 32×23，1 像素 = 1 CSS px，
+    正好对齐原版 32/64 CSS 的小/大盒子；精灵朝右，`Player.flipHoriz` 为真时镜像，**不能读 `lookleft`**）；
+    动作按 FSM 自己的 `className` token 切待机/三帧跑/跳/蹲/倒地，火焰形态只换红橙调色板，死/星等原版逻辑照常。
     输入：键盘 ←→/AD、空格/↑/W、Shift/Ctrl 冲刺/火球、P 暂停；焦点在输入框里一个键都不吃；
     粗指针设备保留 ◀ ▶ ▲。 翻走就 `destroy()`（摘监听、暂停 runner、移除容器），chunk 缓存后再开秒进。
     音效/主题用 chunk 内嵌的 42 个 data URL（不请求网络文件）。
@@ -117,8 +125,8 @@ vendor/fullscreenmario/  完整 Super Mario Bros 复刻 FullScreenMario（MIT，
     `tools/build-mario-chunk.mjs` 只按 `FILES.txt` 顺序拼接并包一层模块加载器；不要手改 vendor 文件来
     塞功能（要升级就整体换 vendor 并重跑 `pnpm build`）。 `vendor/fullscreenmario` 的 20 张 PNG 旧版
     简化素材（`src/game/assets.ts`）只服务旧 `test/game*.test.ts`，不再是线上游戏。 `GAME.h = 75`
-    仍决定宠物页/信息页的小舞台高度与 147×147 弹窗（`POPUP_METRICS`）；C 页的 560×464 大窗只覆盖
-    `.status-pet-popup.game-open`，不改宠物页的天空布局。 游戏页整层隐藏宠物页 DOM 天空（theme.ts），
+    只剩旧简化引擎与旧测试在用；线上弹窗舞台统一读 `STAGE_VIEW`（560×464 ÷ 3），宠物页
+    天空按 `STAGE_VIEW` + `SKY_ART_SCALE = 2` 排（`game/sky.ts`）。 游戏页整层隐藏宠物页 DOM 天空（theme.ts），
     用 FullScreenMario 画布自带的云/山/城堡。
 
 - **相对导入必须带 `.ts`**（`allowImportingTsExtensions` + `verbatimModuleSyntax`），类型用
@@ -174,7 +182,7 @@ Artwork = { palette: string[]; actions: Action[]; states: { [state]: string[] } 
   （`view/line-scroll.ts`：34 px/s、两端各停 12%、周期夹在 3–20 s）。位移终点是 CSS 表达式
   `translateX(min(0px, calc(var(--status-pet-line-w) - 100%)))`，**不是 JS 算的数**。
   减少动态时退化成省略号，同一个框。
-- 游戏：C 页把面板切到 `.game-open`（居中、560×464 大窗、收起字幕行；三颗键仍在下面），按需
+- 游戏：C 页把 1/3 舞台里的内容换成缩小的游戏画布（字幕与三颗键仍在原位，面板尺寸不变），按需
   `loadMarioChunk()` 拉 `client.mario.js`（FullScreenMario 完整 32 关 + 怪物/道具/音效，MIT），
   在容器里实例化 `new FullScreenMario({width:560,height:464})`、`gameStart()`，翻走 `destroy()`。
   完整引擎自带：浣熊/大小/火焰形态、蘑菇/火焰花/无敌星/金币、板栗仔/乌龟/食人花/炮弹/库巴、
@@ -294,9 +302,10 @@ epoch ms —— 不是设置，也不是在后台计数：弹窗关着时动画�
 ## 手工验收（node 测不到的部分）
 
 1. dock 最左、只有动画无文字；行高不变，悬停有 tooltip、聚焦有焦点环。
-2. 点击 → 绿色液晶 + 字幕 + 三键；面板 147×147，翻页不改变尺寸；A 抚摸出爱心且字幕同步；
-   B 显示真话与「在演：<动作名>」；Esc/外点关闭并回焦。
-3. C 游戏：面板变成 560×464 游戏大窗（宽 560 显示 LIVES），打开就是完整 Super Mario Bros
+2. 点击 → 绿色液晶 + 字幕 + 三键；面板一打开就是游戏窗的 1/3 舞台（约 214×227），翻页不改变尺寸；
+   A 抚摸出爱心且字幕同步；B 显示真话与「在演：<动作名>」；Esc/外点关闭并回焦。
+3. C 游戏：同一块 1/3 舞台里直接出缩小的完整游戏画面，面板不变大也不跳位，
+   打开就是完整 Super Mario Bros
    1-1：SCORE/TIME/WORLD/COINS/LIVES、砖块、问号箱、水管、板栗仔、乌龟、食人花、蘑菇/火焰花、
    无敌星、金币、旗杆城堡，按 Enter/方向键开始；你的鲸鱼娘站在 Mario 的原比例位置（小形态
    32×32、大形态 32×64，素材朝左、向右镜像）。 ←→/AD 走、空格/↑/W 跳（长按跳更高、冲刺跳更远）、
@@ -317,6 +326,6 @@ epoch ms —— 不是设置，也不是在后台计数：弹窗关着时动画�
    一整天都不压右上角分数；云飘过太阳/月亮时，**那一块会被云盖掉**（看得出是被云的
    剪影咬掉，不是整轮一起变淡）；信息页它们淡到几乎看不见；系统开「减少动态」时整片天
    **静止**（位置仍按时间对）。 翻到游戏页，宠物页那层天空整层收起，换成关卡自带的云/山/灌木
-   （那层画在游戏画布上，跟着镜头滚）；翻回宠物页天空接着原来的相位飘。 面板仍是 147×147，
-   翻页不变。 关掉弹窗过一会儿再开（或刷新页面再开），云/山/太阳/月亮从它"如果一直飘着"的
+   （那层画在游戏画布上，跟着镜头滚）；翻回宠物页天空接着原来的相位飘。 面板始终是同一块
+   1/3 舞台（约 214×227），翻页不变。 关掉弹窗过一会儿再开（或刷新页面再开），云/山/太阳/月亮从它"如果一直飘着"的
    相位接着走，不是回到第一帧。

@@ -483,9 +483,20 @@ test('实体顺序与视野：层 0 先画、层 1 后画，按列/行排序；�
   assert.equal(sanitizeWidth(Number.NaN), GAME.w);
 });
 
-test('弹窗：面板仍是 147 × 147 的正方形，舞台高度就是 GAME.h', async () => {
-  const { popupSize, POPUP_METRICS } = await import('../src/platform/theme.ts');
+test('弹窗：舞台是游戏窗的 1/3（约 187×155），没有"点开游戏再放大"的另一套规则', async () => {
+  const { popupSize, POPUP_METRICS, THEME } = await import('../src/platform/theme.ts');
+  const { STAGE, STAGE_ZOOM, STAGE_VIEW } = await import('../src/game/stage.ts');
+  assert.equal(STAGE.w, 560);
+  assert.equal(STAGE.h, 464);
+  assert.equal(STAGE_ZOOM, 3);
+  assert.ok(Math.abs(STAGE_VIEW.w - STAGE.w / 3) < 1e-9);
+  assert.ok(Math.abs(STAGE_VIEW.h - STAGE.h / 3) < 1e-9);
+  assert.equal(POPUP_METRICS.stageW, STAGE_VIEW.w);
+  assert.equal(POPUP_METRICS.stageH, STAGE_VIEW.h);
+  assert.equal(POPUP_METRICS.lineW, STAGE_VIEW.w);
   const { w, h } = popupSize();
-  assert.equal(w, h);
-  assert.equal(POPUP_METRICS.stageH, GAME.h);
+  assert.ok(w > STAGE_VIEW.w && h > STAGE_VIEW.h, '面板 = 舞台 + 外围内边距/字幕/按键');
+  assert.ok(w < 240 && h < 260, '面板是约 214×227 的小窗，不是半个屏幕');
+  assert.ok(!THEME.includes('game-open'), '点击游戏不该再把面板放大成另一扇窗');
+  assert.ok(THEME.includes('transform:scale(0.3333333333333333)'), '游戏画布按 1/3 缩小显示');
 });

@@ -15,7 +15,7 @@
 // 各自沿同一条弧从左边升起、正午（午夜）到顶、右边落下（`skyOrbAtMinutes`）。
 // 弧在右半边压到分数带以下 —— `test/sky.test.ts` 对 1440 分钟逐个量过：不压数字。
 
-import { GAME } from './engine.ts';
+import { STAGE_VIEW } from './stage.ts';
 import {
   CLOUD_ART,
   HILL_FAR_ART,
@@ -27,13 +27,21 @@ import {
 } from './art.ts';
 import type { SceneryArt } from './art.ts';
 
-/** 太阳/月亮共用的弧，单位是舞台逻辑 px。
+/** 像素画的放大倍数。 舞台显示尺寸是游戏窗的 1/3（约 187×155 CSS px），
+ *  太阳/云/山还是原来那批 ASCII 像素行，按整数 2 倍放大（`pixelated` 一格还是
+ *  实心方块），相对舞台的大小和旧构图一致。 */
+export const SKY_ART_SCALE = 2;
+
+/** 云飘的那条带子（舞台显示 px）。 云整朵都得待在这条带子里 —— 下沿不能低过
+ *  她的头顶（LCD_ZOOM = 1/2，她站在地面上，头顶大约在 y = STAGE_VIEW.floor - 64 ≈ 88）。 */
+export const SKY_CLOUD_BAND: readonly [number, number] = [4, 78];
+
+/** 太阳/月亮共用的弧，单位是舞台显示 px。
  *
  *  06:00 在 `left` 从低处升起 → 12:00 到 `top`（正中）→ 18:00 在右缘落回
  *  `low`；夜里 18:00 起月亮走同一条弧（00:00 到顶，06:00 落下）。
- *  `low` 不是随手挑的：它把右半边的身体压到右上角分数（只占第 2..8 行）以下，
- *  所以 1440 分钟里，太阳/月亮一次都不会糊到那串数字上。 */
-export const SKY_ARC = { left: 4, top: 4, low: 36 } as const;
+ *  弧高按 187×155 舞台排：整条弧都在地面以上、也高过她的头顶，不贴顶边。 */
+export const SKY_ARC = { left: 6, top: 6, low: 58 } as const;
 
 /** 本地时间的白天分界（一天内的分钟数，左闭右开）。 */
 export const SKY_DAY_START_MIN = 6 * 60;
@@ -84,7 +92,8 @@ export function skyOrbAtMinutes(minutes: number): SkyOrb {
   const start = day ? SKY_DAY_START_MIN : SKY_DAY_END_MIN;
   const progress = ((minuteOfDay - start + dayLength) % dayLength) / span;
   const size = body === 'moon' ? MOON_SIZE : SUN_SIZE;
-  const x = Math.round(SKY_ARC.left + (GAME.w - SKY_ARC.left * 2 - size.w) * progress);
+  const orbW = size.w * SKY_ART_SCALE;
+  const x = Math.round(SKY_ARC.left + (STAGE_VIEW.w - SKY_ARC.left * 2 - orbW) * progress);
   const q = progress * 2 - 1;
   const y = Math.round(SKY_ARC.top + (SKY_ARC.low - SKY_ARC.top) * q * q);
   return { body, x, y, progress };
@@ -115,7 +124,7 @@ export function skyPhaseDelay(periodMs: number, elapsedMs: number, baseDelayMs =
 }
 
 /** 一道山脊：`rows` 是那条可平铺的 ASCII，`y` 是它贴到舞台上的顶行，
- *  `ms` 是横向走过**一整块**（`rows[0].length` px）要多久。 */
+ *  `ms` 是横向走过**一整块**（`rows[0].length * SKY_ART_SCALE` px）要多久。 */
 export interface SkyHill {
   rows: SceneryArt;
   y: number;
@@ -124,7 +133,7 @@ export interface SkyHill {
 }
 
 /** 一朵云：`left` 是它在**静止**（减少动态）时的横坐标，也是循环的相位的锚 ——
- *  跑起来的时候它从 `GAME.w + 2` 出发、飘到自己的左边完全出去为止。 */
+ *  跑起来的时候它从 `STAGE_VIEW.w + 2` 出发、飘到自己的左边完全出去为止。 */
 export interface SkyCloud {
   rows: SceneryArt;
   left: number;
@@ -134,33 +143,31 @@ export interface SkyCloud {
   opacity: number;
 }
 
-/** 两道山脊：远的更慢更淡，近的更快更实。 下沿都踩在 `GAME.floor` 上 —— 它们
+/** 两道山脊：远的更慢更淡，近的更快更实。 下沿都踩在 `STAGE_VIEW.floor` 上 —— 它们
  *  是从那条地平线后面长出来的，不是浮在半空里。
  *
- *  `ms` 是横移**一整块**（远 48 px / 近 32 px）的周期：远山 ≈ 4.8 px/s、近山 8 px/s。
- *  跑起来的地面是 100–160 px/s，山脊只取它几个百分点 —— 看着是远景在退，而不是
- *  贴在脚底。 以前写成 150 s / 84 s（≈0.3 px/s），一局游戏下来山几乎没挪过。
- *  只在游戏页她跑着的时候滚（`view/dock/popup.ts` 的 `.game-live`），其它页静止。 */
+ *  `ms` 是横移**一整块**（远 48×2=96 px / 近 32×2=64 px）的周期：远山 ≈ 4.8 px/s、
+ *  近山 8 px/s，和旧舞台同速（只在合成器上动 `transform`，主线程零成本）。 */
 export const SKY_HILLS: readonly SkyHill[] = [
   {
     rows: HILL_FAR_ART,
-    y: GAME.floor - HILL_FAR_SIZE.h,
-    ms: 10000,
+    y: STAGE_VIEW.floor - HILL_FAR_SIZE.h * SKY_ART_SCALE,
+    ms: 20000,
     opacity: 0.55,
   },
   {
     rows: HILL_NEAR_ART,
-    y: GAME.floor - HILL_NEAR_SIZE.h,
-    ms: 4000,
+    y: STAGE_VIEW.floor - HILL_NEAR_SIZE.h * SKY_ART_SCALE,
+    ms: 8000,
     opacity: 0.75,
   },
 ];
 
-/** 四条航道，四条速度。 每一条的云都必须整朵装在 `CLOUD_BAND` 里（`y` 是顶行，
+/** 四条航道，四条速度。 每一条的云都必须整朵装在 `SKY_CLOUD_BAND` 里（`y` 是顶行，
  *  下沿不能低过云带下沿）—— 云是背景，飘到脸上就分不清谁在前。 */
 export const SKY_CLOUDS: readonly SkyCloud[] = [
-  { rows: CLOUD_ART[5], left: 40, y: 6, ms: 52000, delay: -8000, opacity: 0.52 },
-  { rows: CLOUD_ART[3], left: 74, y: 16, ms: 38000, delay: -15000, opacity: 0.68 },
-  { rows: CLOUD_ART[2], left: 20, y: 27, ms: 30000, delay: -6000, opacity: 0.82 },
-  { rows: CLOUD_ART[7], left: 96, y: 33, ms: 22000, delay: -11000, opacity: 0.92 },
+  { rows: CLOUD_ART[5], left: 50, y: 8, ms: 52000, delay: -8000, opacity: 0.52 },
+  { rows: CLOUD_ART[3], left: 110, y: 22, ms: 38000, delay: -15000, opacity: 0.68 },
+  { rows: CLOUD_ART[2], left: 25, y: 38, ms: 30000, delay: -6000, opacity: 0.82 },
+  { rows: CLOUD_ART[7], left: 145, y: 46, ms: 22000, delay: -11000, opacity: 0.92 },
 ];

@@ -16,13 +16,17 @@
 //
 // V4 (perf) hardened rule 1 and added a third: **derived values keep their
 // reference when their inputs did not move.**  Streaming is the case that pays
-// for it — the store notifies its subscribers for every token, so
-//   · `legacy.partial` is NEVER selected (its identity churns per token: only
-//     the last block's `kind` primitive is), and
-//   · `tools` / `pending` / `facts` are memoized by *input identity, then by
-//     content*, so a re-render that changes nothing downstream — a token
-//     landing in a text block — allocates no new array and no new facts object.
-//     The line engine's deps stay primitives, and now the dock does not even
+// for it — the store notifies its subscribers for every token.  DSH 0.4's Chat
+// snapshot no longer has `legacy` (removed in 0.3.0-rc.2); it publishes keyed
+// nodes + a timeline instead, so:
+//   · the stream selector returns only the last block's `kind` primitive, never
+//     the changing blocks array, and
+//   · running tools are selected as an array with `sameTools` as the hook's
+//     equality, so a token landing in a text block keeps the previous array
+//     reference (useSyncExternalStoreWithSelector compares with `sameTools`)
+//     and the dock does not re-render for it; `pending` / `facts` are likewise
+//     memoized by *input identity, then by content*.
+//     The line engine's deps stay primitives, and the dock does not even
 //     re-render for a token, which is one step earlier than deps can help.
 
 import { React } from '../platform/deps.ts';
@@ -73,14 +77,27 @@ const NO_SESSION = {
   pendingSubmissions: [] as unknown[],
 };
 const NO_STATUS = new Map();
-const NO_CHAT = { legacy: { runningCalls: [] as unknown, partial: null as unknown } };
+/** Shape-compatible empty ChatSnapshot: no timeline, no nodes. */
+const NO_CHAT = {
+  timeline: { turnOrder: [] as readonly number[] },
+  locations: { getTurn: (_turn: number): readonly string[] => [] },
+  nodes: {
+    get: (_key: string): unknown => undefined,
+    values: (): readonly unknown[] => [],
+  },
+};
 
-type Selector<T> = (value: T) => unknown;
-type SnapshotHook<T> = (select: Selector<T>) => any;
+type SnapshotHook<T> = <R>(select: (value: T) => R, eq?: (a: R, b: R) => boolean) => R;
 
-function useNoSession<T>(select: Selector<T>) { return select(NO_SESSION as unknown as T); }
-function useNoStatus<T>(select: Selector<T>) { return select(NO_STATUS as unknown as T); }
-function useNoChat<T>(select: Selector<T>) { return select(NO_CHAT as unknown as T); }
+function useNoSession<R>(select: (value: typeof NO_SESSION) => R, _eq?: (a: R, b: R) => boolean): R {
+  return select(NO_SESSION);
+}
+function useNoStatus<R>(select: (value: typeof NO_STATUS) => R, _eq?: (a: R, b: R) => boolean): R {
+  return select(NO_STATUS);
+}
+function useNoChat<R>(select: (value: typeof NO_CHAT) => R, _eq?: (a: R, b: R) => boolean): R {
+  return select(NO_CHAT);
+}
 
 /** The status props the `conversation.composer.dock` seat hands the pet. */
 export interface DockSeatProps {
@@ -130,7 +147,7 @@ export function toPendingFact(interaction: unknown): PendingFact | null {
   return null;
 }
 
-/** `legacy.runningCalls` → 事实数组。 未知形状直接跳过那一项。 */
+/** raw running-call heads → 事实数组。 未知形状直接跳过那一项。 */
 export function toRunningTools(rawCalls: unknown): RunningToolFact[] {
   if (!Array.isArray(rawCalls)) return [];
   const out: RunningToolFact[] = [];
@@ -152,7 +169,7 @@ export function toRunningTools(rawCalls: unknown): RunningToolFact[] {
   return out;
 }
 
-/** `legacy.partial` 的最后一个 block，或 null（形状不对 / 没有 block）。 */
+/** 流式助手 payload 的最后一个 block，或 null（形状不对 / 没有 block）。 */
 function lastBlock(partial: unknown): Record<string, unknown> | null {
   if (!partial || typeof partial !== 'object') return null;
   const blocks = (partial as Record<string, unknown>).blocks;
@@ -171,9 +188,9 @@ function lastBlock(partial: unknown): Record<string, unknown> | null {
 const OTHER_KIND = '\u0000';
 
 /**
- * `legacy.partial` 的最后一块**是什么 kind** —— 原始字符串。
+ * 流式助手 payload 的最后一块**是什么 kind** —— 原始字符串。
  *
- * 这是**选择器唯一允许返回的东西**：`legacy.partial` 在流式期间几乎每个 token 换
+ * 这是**选择器唯一允许返回的东西**：blocks 数组在流式期间几乎每个 token 换
  * 一次引用，选中它等于让 dock 每个 token 重渲染一次（连带重算变量、台词、并调和
  * 整条 pill 与弹窗）。 kind 是字符串，同一个 block 类型下永远 `Object.is` 相等，
  * store 的订阅比较于是不会翻。 没有 block（形状不对 / 空数组）一律 null，不抛。
@@ -194,17 +211,101 @@ export function normalizeStreamKind(raw: string | null): StreamKind | null {
   return 'other';
 }
 
-/** `legacy.partial` 的最后一块 → 她正在产出什么。 */
+/** 流式助手 payload 的最后一块 → 她正在产出什么。 */
 export function toStreamKind(partial: unknown): StreamKind | null {
   return normalizeStreamKind(toStreamKindRaw(partial));
 }
 
+// ── DSH 0.4 ChatSnapshot readers ───────────────────────────────────────────
+//
+// 0.3.0-rc.2 removed ChatSnapshot.legacy. The current snapshot exposes keyed
+// nodes, a timeline, and per-turn node keys. Only the newest loaded turn can
+// hold live work, so we read that turn's nodes (a handful) instead of scanning
+// every materialized node on every token. The shape is still guarded: a host
+// that omits any of this degrades to [] / null, never throws.
+
+type UnknownRecord = Record<string, unknown>;
+
+const asRecord = (value: unknown): UnknownRecord | null =>
+  value !== null && typeof value === 'object' ? value as UnknownRecord : null;
+
+function callMethod(target: UnknownRecord, name: string, ...args: unknown[]): unknown {
+  const fn = target[name];
+  if (typeof fn !== 'function') return undefined;
+  try { return (fn as (...a: unknown[]) => unknown).apply(target, args); } catch { return undefined; }
+}
+
+/** The materialized Chat nodes of the newest loaded turn. Falls back to the
+ *  full node set when the timeline/locations shape (or a method) is absent. */
+function currentChatNodes(snapshot: unknown): readonly unknown[] {
+  const snap = asRecord(snapshot);
+  if (!snap) return [];
+  const nodes = asRecord(snap.nodes);
+  if (!nodes) return [];
+  const timeline = asRecord(snap.timeline);
+  const order = timeline && Array.isArray(timeline.turnOrder) ? timeline.turnOrder : null;
+  const locations = asRecord(snap.locations);
+  if (order && order.length && locations) {
+    const turn = order[order.length - 1];
+    if (typeof turn === 'number' && Number.isFinite(turn)) {
+      const keys = callMethod(locations, 'getTurn', turn);
+      if (Array.isArray(keys)) {
+        const out: unknown[] = [];
+        for (const key of keys) {
+          if (typeof key !== 'string') continue;
+          const node = callMethod(nodes, 'get', key);
+          if (node !== undefined) out.push(node);
+        }
+        return out;
+      }
+    }
+  }
+  const all = callMethod(nodes, 'values');
+  return Array.isArray(all) ? all : [];
+}
+
+/** Running tool calls from the newest ChatSnapshot turn, in location order. */
+export function toRunningToolsFromChat(snapshot: unknown): RunningToolFact[] {
+  const roots: unknown[] = [];
+  for (const node of currentChatNodes(snapshot)) {
+    const n = asRecord(node);
+    if (!n || n.kind !== 'tool-call') continue;
+    const data = asRecord(n.data);
+    const root = data ? asRecord(data.root) : null;
+    if (!root) continue;
+    // A settled ToolResultNode has no phase; RunningToolCall has preparing/start.
+    if (root.phase !== 'preparing' && root.phase !== 'start') continue;
+    roots.push(root);
+  }
+  return toRunningTools(roots);
+}
+
+/** Last block kind of the newest running assistant step, or null. */
+export function toStreamKindRawFromChat(snapshot: unknown): string | null {
+  let bestTurn = -1;
+  let bestStep = -1;
+  let best: string | null = null;
+  for (const node of currentChatNodes(snapshot)) {
+    const n = asRecord(node);
+    if (!n || n.kind !== 'assistant-step') continue;
+    const data = asRecord(n.data);
+    if (!data || data.status !== 'running') continue;
+    const turn = typeof data.turn === 'number' && Number.isFinite(data.turn) ? data.turn : 0;
+    const step = typeof data.step === 'number' && Number.isFinite(data.step) ? data.step : 0;
+    if (turn < bestTurn || (turn === bestTurn && step < bestStep)) continue;
+    bestTurn = turn;
+    bestStep = step;
+    best = toStreamKindRaw(data);
+  }
+  return best;
+}
+
 // ── 内容签名 memo ──
 //
-// 上面两个"取 store 自己的子对象"的选择器只能挡住 store **换引用**的那一半。 还有
-// 一半是"这一次渲染本来就要发生"：事实边沿、睡眠计时、动作音区都会让 dock 重渲染，
-// 而每次渲染都新建 facts/tools/pending，下游（React 的 props 比较、按身份 memo 的
-// 消费方）就会被无意义地惊动。 于是派生值按下面的规则保持引用稳定：
+// `useChat` 的 equality 已经挡住"同一内容、新引用"的工具数组；这里再钉住另一
+// 半：因事实边沿、睡眠计时、动作音区而发生的重渲染，每次都会新建 facts/pending，
+// 下游（React 的 props 比较、按身份 memo 的消费方）就会被无意义地惊动。 于是
+// 派生值按下面的规则保持引用稳定：
 //
 //   输入引用没变 → 上一份值（一次 `===`）
 //   引用变了但内容相等 → 还是上一份值（`same*` 逐字段比较，不建字符串、不建数组）
@@ -310,15 +411,19 @@ export function memoFacts(slot: FactsSlot | null, inputs: SeatInputs, now: numbe
   return { inputs, facts: buildFacts(inputs, now) };
 }
 
-// ── 模块级选择器：闭包无关的那几个写成常量，身份一辈子不变（store 因此不必因
-//    重渲染而重新订阅）。 ──
+// ── 模块级选择器：闭包无关，函数身份一辈子不变（store 因此不必因重渲染而
+//    重新订阅）。 ──
 
-/** store 自己的子对象（引用稳定），字段在下面用形状守卫读。 */
-const selectRunningCalls = (s: typeof NO_CHAT): unknown => (s && s.legacy ? s.legacy.runningCalls : null);
+/** `useChat` selector: newest turn's running calls as facts. Pass `sameTools`
+ *  as the selector equality so content-equal frames keep the previous array. */
+export function selectRunningTools(snapshot: unknown): RunningToolFact[] {
+  return toRunningToolsFromChat(snapshot);
+}
 
-/** 只取**原始值**：最后一个 block 的 kind。 见 `toStreamKindRaw`。 */
-const selectStreamRaw = (s: typeof NO_CHAT): string | null =>
-  (s && s.legacy ? toStreamKindRaw(s.legacy.partial) : null);
+/** `useChat` selector: only a primitive, the last block's kind. */
+export function selectStreamRaw(snapshot: unknown): string | null {
+  return toStreamKindRawFromChat(snapshot);
+}
 
 /** hook 里的 memo 槽：按输入引用/内容复用上一份值。 */
 function useMemoValue<T>(raw: unknown, make: () => T, same?: (a: T, b: T) => boolean): T {
@@ -348,12 +453,12 @@ export function usePetStatus(props: DockSeatProps): PetStatus {
     return entry ? !!entry.completionUnread : false;
   }, [sessionId]));
 
-  // 这三样都取自 store 自己的子对象：store 只在内容变化时换引用，所以选择器稳定。
-  const rawCalls = useChat(selectRunningCalls);
+  // 工具数组按内容比较（sameTools），所以同一段文本里的 token 不会换引用；
+  // 流式只看最后一块的 kind 原始值，同一个 block 类型下 Object.is 相等。
+  const tools = useChat(selectRunningTools, sameTools);
   const streamRaw = useChat(selectStreamRaw);
 
-  // 派生值同样引用稳定：store 偶尔重建一个内容相同的数组，下游也不该被惊动。
-  const tools = useMemoValue(rawCalls, () => toRunningTools(rawCalls), sameTools);
+  // pending 实例引用稳定；内容相等时也保持旧的事实对象。
   const pending = useMemoValue(pendingInteraction, () => toPendingFact(pendingInteraction), samePending);
   const stream = normalizeStreamKind(streamRaw);
   const toolName = (tools.find((t) => t.phase !== 'preparing') || tools[0] || null)?.name || null;

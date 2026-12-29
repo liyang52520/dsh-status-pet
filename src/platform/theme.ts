@@ -7,18 +7,19 @@
 // accents are wrapped in `color-mix(…, transparent)` so a renamed token degrades
 // to an untinted pill instead of breaking the render.
 
-import { GAME } from '../game/engine.ts';
+import { STAGE_VIEW, STAGE_ZOOM } from '../game/stage.ts';
 import { SKY_ORB_MS } from '../game/sky.ts';
 
 // ── 弹窗的几何 ──
 //
-// 面板要做到**约 1:1**（正方形）：拓麻歌子的屏就是一块方的机器，宽高差一截看着像
-// 被压扁了。 而面板的宽高不是写死的两个数 —— 它们是「字幕框宽」和「舞台高」顺着
-// 内边距、行高、键高长出来的。 所以这里把所有参与加法的数**集中一处**，CSS 由它们
-// 拼出来，`popupSize()` 再拿同一组数把宽高算一遍：改一个数，宽度和高度同时知道。
+// 面板从打开那一刻起就是游戏窗比例的 1/3（舞台约 187×155，见 `STAGE_VIEW`），不再等
+// 点开 C 游戏才突然放大成另一扇窗：宠物页 / 信息页 / 游戏页共用一块舞台，翻页只换
+// 内容，面板尺寸一像素不变。 宽高不是写死的两个数 —— 它们是「字幕框宽」和「舞台高」
+// 顺着内边距、行高、键高长出来的。 所以这里把所有参与加法的数**集中一处**，CSS 由
+// 它们拼出来，`popupSize()` 再拿同一组数把宽高算一遍。
 //
-// 它同时是唯一能"钉住"这件事的办法 —— 注释说"这里配对，改一个看一眼另一个"是守不住
-// 的；`test/game.test.ts` 直接断言 `popupSize().w === popupSize().h`。
+// `test/game.test.ts` 断言 `stageW/stageH` 等于 `STAGE_VIEW`（游戏窗 ÷ 3），且 THEME 里
+// 不再有"点开游戏把面板放大"的 `game-open` 规则。
 export const POPUP_METRICS = {
   /** 面板的边框（`.5px` 是宿主那套细边框的写法）。 */
   border: 0.5,
@@ -39,15 +40,12 @@ export const POPUP_METRICS = {
   keyBorder: 0.5,
   keyLetterLine: 11,
   keyLabelLine: 13,
-  /** 字幕框宽 —— 面板的**宽度**就是它撑出来的（它是面板里最宽的东西）。
-   *
-   *  120 不是随手挑的：舞台长到 `GAME.h` 75 之后，面板的高度算出来是 147，而正方形
-   *  要求宽度也是 147 —— 反过来减掉液晶和面板的左右内边距、两条边框，字幕框就得是
-   *  120。 换句话说这个数是**被高度解出来的**，不是被文案长度定的：改 `GAME.h` 之后
-   *  跑一遍 `popupSize()`，它会把新的答案告诉你（`test/game.test.ts` 是那道门）。 */
-  lineW: 120,
-  /** 舞台高 = 那局游戏的逻辑高度（单一来源：`GAME.h`）。 */
-  stageH: GAME.h,
+  /** 字幕框宽 —— 和舞台同宽（液晶里最宽的东西），所以面板宽 = 舞台宽 + 液晶/面板
+   *  内边距与边框。 窄屏上会跟着 `POPUP_LINE_W` 一起收窄。 */
+  lineW: STAGE_VIEW.w,
+  /** 舞台的显示宽高 = 游戏窗的 1/3（`STAGE_VIEW`，约 187×155 CSS px）。 */
+  stageW: STAGE_VIEW.w,
+  stageH: STAGE_VIEW.h,
 } as const;
 
 /** 液晶**整块屏**的高度：上下内边距 + 舞台 + 缝 + 字幕行。
@@ -62,8 +60,8 @@ const SCREEN_H = 2 * POPUP_METRICS.screenPadY + POPUP_METRICS.stageH
  *  高度：边框 + 上内边距 + 液晶（上下内边距 + 舞台 + 缝 + 字幕行）+ 缝 + 三颗键
  *        + 下内边距。
  *
- *  窄屏上字幕框会缩到 `50vw`（`POPUP_LINE_W` 的 `min()`），那时面板不再是正方形 ——
- *  这是有意的：宁可窄，也不要让一块面板顶满手机宽度。 */
+ *  窄屏上字幕框会缩到视口宽（`POPUP_LINE_W` 的 `min()`），舞台也跟着 `max-width:100%`
+ *  收窄 —— 宁可窄，也不要让一块面板顶满手机宽度。 */
 export function popupSize(): { w: number; h: number } {
   const m = POPUP_METRICS;
   const w = m.lineW + 2 * m.screenPadX + 2 * m.padSide + 2 * m.border;
@@ -77,7 +75,7 @@ export function popupSize(): { w: number; h: number } {
  *  就会悄悄错开。 悬浮层不跟 dock 的窄/中/宽走，也不跟台词内容走（内容一变宽，
  *  锚在宠物上的面板就跟着一胀一缩）。 它同时**决定面板有多宽**：预览是 80px 的
  *  身体，字幕框是面板里最宽的东西，所以框收窄 = 面板收窄，两侧的空白也跟着收。 */
-export const POPUP_LINE_W = `min(${POPUP_METRICS.lineW}px,50vw)`;
+export const POPUP_LINE_W = `min(${POPUP_METRICS.lineW}px,calc(100vw - 48px))`;
 
 const M = POPUP_METRICS;
 
@@ -128,28 +126,25 @@ export const THEME = [
   '@keyframes statusPetScroll{0%,12%{transform:translateX(0)}88%,100%{transform:translateX(min(0px,calc(var(--status-pet-line-w) - 100%)))}}',
   // Visually hidden, still announced: the popup's live region.
   '.status-pet-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;}',
-  // 弹窗 = 她的小机器（拓麻歌子）：一块液晶屏 + 三颗键。 面板宽度仍然由**字幕框**
-  // 决定 —— 屏宽 = 字幕框 + 屏的内边距，所以面板和以前一样窄，变小的只有屏里的
-  // 宠物（LCD_ZOOM，32 CSS px 的画）；腾出来的地方放信息页、游戏页和按键。
-  // 面板锚在宠物上，一胀一缩就得重新量位置，所以屏里所有覆盖层都画在**固定高度**
-  // 的舞台里，翻页不会让液晶长高。
+  // 弹窗 = 她的小机器（拓麻歌子）：一块液晶屏 + 三颗键。 从打开那一刻起就是游戏窗
+  // 的尺寸 —— 舞台固定 560×464，三个页面共用，翻页 / 点 C 都不会让面板一胀一缩。
+  // 宽度由字幕框（与舞台同宽）撑出来，窄屏时一起收窄。
   // 面板是这台小机器的外壳：宿主令牌（亮/暗都对）打底，再压一层液晶绿的微光 —— 壳和
   // 屏是同一件东西，不是一块灰底上贴了一块绿。 只染 16%，两种主题都不会被它压倒。
-  '.status-pet-popup{position:fixed;z-index:70;box-sizing:border-box;cursor:pointer;user-select:none;background-color:var(--dsw-specific-menu);background-image:linear-gradient(180deg,color-mix(in srgb,#adc06d 16%,transparent),transparent 46%);backdrop-filter:var(--dsw-menu-backdrop-filter);border:' + M.border + 'px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);box-shadow:var(--dsw-elevation-panel);padding:' + M.padTop + 'px ' + M.padSide + 'px ' + M.padBottom + 'px;display:flex;flex-direction:column;align-items:center;gap:' + M.gap + 'px;}',
-  '.status-pet-tama{display:flex;flex-direction:column;gap:' + M.gap + 'px;align-items:center;min-width:0;}',
+  '.status-pet-popup{position:fixed;z-index:70;box-sizing:border-box;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;cursor:pointer;user-select:none;background-color:var(--dsw-specific-menu);background-image:linear-gradient(180deg,color-mix(in srgb,#adc06d 16%,transparent),transparent 46%);backdrop-filter:var(--dsw-menu-backdrop-filter);border:' + M.border + 'px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);box-shadow:var(--dsw-elevation-panel);padding:' + M.padTop + 'px ' + M.padSide + 'px ' + M.padBottom + 'px;display:flex;flex-direction:column;align-items:center;gap:' + M.gap + 'px;}',
+  '.status-pet-tama{display:flex;flex-direction:column;gap:' + M.gap + 'px;align-items:center;min-width:0;max-width:100%;}',
   // 液晶：绿底 + 内阴影（一块玻璃）。 颜色写死是有意的 —— 它是一块**屏**，不是宿主的
-  // 设计令牌；深色主题里这块绿反而成了辨识度。
-  '.status-pet-tama-screen{box-sizing:border-box;display:flex;flex-direction:column;gap:' + M.screenGap + 'px;padding:' + M.screenPadY + 'px ' + M.screenPadX + 'px;border-radius:7px;background-image:' + SCREEN_BG + ';box-shadow:inset 0 0 0 1px rgba(47,58,24,.45),inset 0 3px 6px rgba(47,58,24,.25),0 1px 0 rgba(255,255,255,.35);--status-pet-scan:repeating-linear-gradient(0deg,rgba(255,255,255,.055) 0 1px,transparent 1px 2px);}',
-  // 舞台：固定高度，宠物站在底下的地面上。 信息页/游戏页/爱心都是它的绝对定位覆盖层。
-  // 高度是 `GAME.h` —— 那局游戏的逻辑高度**就是**这块舞台的 CSS 高度（画布一个逻辑
-  // 像素落一个 CSS px），所以两边共用一个数：舞台长高 = 场地长高，游戏画布不会露馅。
-  // 它同时是面板高度里最大的一块（见 POPUP_LINE_W 那段：宽高两个数配对成正方形）。
-  '.status-pet-tama-stage{position:relative;display:flex;align-items:flex-end;justify-content:center;height:' + GAME.h + 'px;overflow:hidden;isolation:isolate;}',
+  // 设计令牌；深色主题里这块绿反而成了辨识度。 宽度 = 字幕框宽 + 左右内边距，
+  // 字幕框和舞台共用同一个 `--status-pet-line-w`。
+  '.status-pet-tama-screen{box-sizing:border-box;--status-pet-line-w:' + POPUP_LINE_W + ';width:calc(var(--status-pet-line-w) + ' + (2 * M.screenPadX) + 'px);max-width:100%;display:flex;flex-direction:column;gap:' + M.screenGap + 'px;padding:' + M.screenPadY + 'px ' + M.screenPadX + 'px;border-radius:7px;background-image:' + SCREEN_BG + ';box-shadow:inset 0 0 0 1px rgba(47,58,24,.45),inset 0 3px 6px rgba(47,58,24,.25),0 1px 0 rgba(255,255,255,.35);--status-pet-scan:repeating-linear-gradient(0deg,rgba(255,255,255,.055) 0 1px,transparent 1px 2px);}',
+  // 舞台：固定 560×464 的 1/3（= STAGE_VIEW，约 187×155）。 宠物页的天空/宠物、
+  // 信息页、游戏页画布都是它里面的内容层，翻页只换内容，舞台本身不长高也不变宽。
+  '.status-pet-tama-stage{position:relative;display:flex;align-items:flex-end;justify-content:center;width:100%;height:' + M.stageH + 'px;overflow:hidden;isolation:isolate;}',
   // 地面：2px 的点线，像真机屏幕里那条基线。 canvas 抬 3px 站在它上面。
   '.status-pet-tama-stage::after{content:"";position:absolute;left:8%;right:8%;bottom:2px;z-index:3;height:2px;background-image:linear-gradient(to right,rgba(60,74,28,.5) 0 2px,transparent 2px 4px);background-size:4px 100%;background-repeat:repeat-x;}',
-  // 宠物站在地面上：全身脸的底边本来就有 16px 的余量（1:4 之后是 4px），地面又在
-  // bottom:2px，所以往上提 3px 正好让脚踩在线上 —— 提掉的是**空的余量**，不是像素；
-  // 舞台已经 `overflow:hidden`，多出来的那 1px 也不会露到字幕行上。
+  // 宠物站在地面上：全身脸的底边本来就有 16px 的余量（LCD_ZOOM = 1/2，8px），
+  // 地面在 bottom:2px，所以把画布往下压 5px 正好让脚踩在线上 —— 压掉的是**空的
+  // 余量**，不是像素；舞台已经 `overflow:hidden`，多出来的部分也不会露到字幕行上。
   '.status-pet-tama-petwrap{position:relative;z-index:1;display:flex;align-items:flex-end;justify-content:center;}',
   // 走路那一层：宠物真正的**位置**在它身上 —— `transform` 由 platform/roam.ts 每帧
   // 独占（画布自己的 width/height 归 surface，互不打架）。 `will-change:transform`
@@ -158,7 +153,7 @@ export const THEME = [
   // —— 驱动会减掉 span/2，所以 0 px 就是正中。
   '.status-pet-tama-roam{display:flex;align-items:flex-end;justify-content:center;will-change:transform;}',
   // 选择器写 ` canvas`（不是 `>canvas`）：中间多了走路那一层，画布已经是曾孙了。
-  '.status-pet-tama-petwrap canvas{position:relative;margin-bottom:-3px;}',
+  '.status-pet-tama-petwrap canvas{position:relative;margin-bottom:-5px;}',
   // 信息页开着时那条地面线也收起来：宠物已经藏了，一线虚线横在字后面只是噪点。
   '.status-pet-tama-stage.info::after{display:none;}',
   // 信息页翻开时把宠物藏起来（仍然占位，舞台高度不变）。
@@ -201,23 +196,18 @@ export const THEME = [
   //
   // `image-rendering:pixelated` 和 surface.ts 里那条规矩一样：像素画只能整数倍放大。
   // 画布的宽高由 platform/game.ts 按量出来的舞台宽度写（它独占这两个属性 + style）。
-  '.status-pet-tama-game{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;justify-content:center;cursor:pointer;touch-action:none;}',
   '.status-pet-tama-game-canvas{display:block;image-rendering:pixelated;pointer-events:none;}',
   // 游戏页：新游戏自带整张关卡的云/山/灌木，把宠物页那层天空收起来；
   // 舞台底下的虚线地面也收起来（游戏画自己的地面砖）。
   '.status-pet-tama-stage.game .status-pet-tama-sky{display:none;}',
   '.status-pet-tama-stage.game::after{display:none;}',
-  // C 页塞不下 512×464 的原版画面：打开游戏时把面板居中放大成 560×464 的大窗
-  // （宽 560 才显示 LIVES 一栏），人物与场景保持 NES 原版比例。 字幕与大窗同屏时
-  // 只会挡住游戏，所以游戏页收起字幕行；三颗键仍在下面。
-  '.status-pet-popup.game-open{left:50% !important;top:50% !important;transform:translate(-50%,-50%);cursor:default;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;}',
-  '.status-pet-popup.game-open .status-pet-tama{width:560px;max-width:100%;}',
-  '.status-pet-popup.game-open .status-pet-tama-screen{padding:0;gap:0;background-image:none;background:#000;box-shadow:inset 0 0 0 1px rgba(47,58,24,.55),0 2px 10px rgba(0,0,0,.45);overflow:hidden;}',
-  '.status-pet-popup.game-open .status-pet-popup-title{display:none;}',
-  '.status-pet-popup.game-open .status-pet-tama-stage{width:560px;height:464px;max-width:100%;align-items:stretch;background:#000;}',
-  '.status-pet-popup.game-open .status-pet-tama-game{position:relative;inset:auto;width:560px;height:464px;max-width:100%;display:block;cursor:default;}',
-  '.status-pet-tama-fsm{width:560px;height:464px;max-width:100%;overflow:hidden;background:#000;}',
-  '.status-pet-tama-fsm canvas{display:block;width:560px;height:464px;max-width:100%;image-rendering:pixelated;}',
+  // 游戏页不再需要单独的"放大窗口"规则：舞台从打开弹窗起就是游戏窗的 1/3
+  // （STAGE_VIEW），游戏画布仍按 560×464 逻辑像素渲染，再整体缩小到 1/3
+  // （transform 只缩不放，像素比例和原版一致）。 字幕行留在舞台下面（不遮游戏、
+  // 也不再翻页闪掉），面板的尺寸因此完全不变。
+  '.status-pet-tama-game{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000;cursor:default;touch-action:none;}',
+  '.status-pet-tama-fsm{position:absolute;left:0;top:0;width:560px;height:464px;transform:scale(' + (1 / STAGE_ZOOM) + ');transform-origin:0 0;overflow:hidden;background:#000;}',
+  '.status-pet-tama-fsm canvas{display:block;width:560px;height:464px;image-rendering:pixelated;}',
   '.status-pet-tama-fsm-msg{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);color:#fff;font-size:12px;pointer-events:none;}',
   // 触屏方向键：只有粗指针设备（手机/平板）显示，桌面用键盘。
   '.status-pet-tama-game-pad{display:none;}',
@@ -232,9 +222,9 @@ export const THEME = [
   // 宠物已经被藏起来，字就直接落在液晶本身的那层渐变和扫描线上。 早先这里铺了一层
   // 自己的渐变，于是屏幕中间出现一块更亮的矩形：渐变是按各自盒子算的，覆盖层总要从
   // 自己的顶边重新开始。
-  '.status-pet-tama-info{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 1px;}',
-  '.status-pet-tama-truth{font-size:10px;line-height:12px;font-weight:600;color:#2f3a18;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}',
-  '.status-pet-tama-playing{font-size:9px;line-height:11px;color:#3c4a1c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+  '.status-pet-tama-info{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 6px;}',
+  '.status-pet-tama-truth{font-size:11px;line-height:14px;font-weight:600;color:#2f3a18;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}',
+  '.status-pet-tama-playing{font-size:9px;line-height:12px;color:#3c4a1c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
   // 爱心：摸她时从宠物身上浮起三颗。 900ms 与 REACTIONS.petted 的时长配对。
   '.status-pet-tama-hearts{position:absolute;inset:0;z-index:2;pointer-events:none;}',
   '.status-pet-tama-hearts i{position:absolute;bottom:10px;width:7px;height:6px;background:' + HEART_IMG + ' center/100% 100% no-repeat;animation:statusPetHeart 900ms ease-out both;}',
@@ -252,18 +242,13 @@ export const THEME = [
   '.status-pet-tama-key.active{border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);}',
   '.status-pet-tama-key-letter{font-size:9px;line-height:' + M.keyLetterLine + 'px;letter-spacing:.4px;color:var(--dsw-alias-label-tertiary);}',
   '.status-pet-tama-key-label{font-size:10px;line-height:' + M.keyLabelLine + 'px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
-  // 弹窗字幕：和 dock 一样是固定宽度 —— 台词在弹窗里也每 7~9 秒换一次，宽度跟着
-  // 内容走的话，锚在宠物上的面板会跟着一胀一缩。 悬浮层不跟 dock 的窄/中/宽走，它
-  // 就是**液晶屏的宽度**（屏只比它多一圈内边距）：它是屏上最宽的东西，于是面板的
-  // 宽度仍然由 `POPUP_LINE_W` 一个数决定，和以前一模一样。 短句居中
+  // 弹窗字幕：固定宽度（= 舞台宽，继承液晶那个 `--status-pet-line-w`）—— 台词在弹窗里
+  // 也每 7~9 秒换一次，宽度跟着内容走的话，锚在宠物上的面板会跟着一胀一缩。 短句居中
   // （`margin:0 auto`），长句解掉钳制后从左滚。
   //
-  // 字号刻意留在 9px/11px：这是**设备屏上的一行小字**，和状态页的「在演：…」同一档，
-  // 别按 dock 的 12px/16px 去"对齐"它 —— 那一行是状态栏里的正文，比它大一号就会显得
-  // 屏上只有它在喊。 仪表行撤掉之后它就是屏上唯一的正文，字号仍然跟着面板宽度走：
-  // 框宽不变，面板宽度就不变。
+  // 舞台是游戏窗的 1/3（约 187 px 宽），字幕保持小屏上的 9px/11px 小字。
   // 墨色是液晶的墨，不是宿主的次要文字色：这块绿底上后者几乎没有对比度。
-  '.status-pet-popup-title{--status-pet-line-w:' + POPUP_LINE_W + ';box-sizing:border-box;width:var(--status-pet-line-w);overflow:hidden;font-size:9px;line-height:' + M.captionLine + 'px;white-space:nowrap;color:#2f3a18;}',
+  '.status-pet-popup-title{box-sizing:border-box;width:var(--status-pet-line-w);overflow:hidden;font-size:9px;line-height:' + M.captionLine + 'px;white-space:nowrap;color:#2f3a18;}',
   '.status-pet-popup-title .status-pet-line-run{margin:0 auto;}',
   // 「等你批准」的呼吸：动画只碰 `opacity`，一行合成就够 —— 它挂在 `::after` 上，
   // 所以主线程每帧什么都不用做。 以前直接动 `background`，而背景色**不在合成器**
