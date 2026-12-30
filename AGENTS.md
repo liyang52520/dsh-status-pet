@@ -114,8 +114,10 @@ vendor/fullscreenmario/  完整 Super Mario Bros 复刻 FullScreenMario（MIT，
     成它的 1/3（`STAGE_VIEW`），游戏画布仍按 560×464 渲染再 `transform:scale(1/3)` 缩小；
     面板打开就是这个尺寸，点 C 只换舞台里的内容、不再突然放大。
     唯一换掉的是主角：拦截 `PixelDrawer.drawThingOnContext`，
-    跳过 Mario、按原版马里奥的屏幕高度画鲸鱼娘专用像素精灵（`game/mario-hero.ts`，以现有动作帧为参考图
-    交给生图模型后离线压成 14 色像素：小 24×32 / 大 48×64 / 蹲 48×44 / 倒地 32×23，1 像素 = 1 CSS px，
+    跳过 Mario、按原版马里奥的屏幕高度画鲸鱼娘专用像素精灵（`game/mario-hero.ts`，直接取现有动作帧
+    待机 `daiji-huxi-xiuxian` / 奔跑 `yuandi-zuozhuan-benpao` / 跳跃 `gongzuozhuangtai-queyue-qingzhu` /
+    下蹲 `yuandi-zhongli-xiadun-yasuo` / 倒地 `yuandi-shuai-dao-pa-di` 离线面积平均重采样并吸附到原画最常用
+    的 32 色上（奔跑帧镜像成朝右、宽 58）：小 24×32 / 大 48×64 / 蹲 48×44 / 倒地 32×32，1 像素 = 1 CSS px，
     正好对齐原版 32/64 CSS 的小/大盒子；精灵朝右，`Player.flipHoriz` 为真时镜像，**不能读 `lookleft`**）；
     动作按 FSM 自己的 `className` token 切待机/三帧跑/跳/蹲/倒地，火焰形态只换红橙调色板，死/星等原版逻辑照常。
     输入：键盘 ←→/AD、空格/↑/W、Shift/Ctrl 冲刺/火球、P 暂停；焦点在输入框里一个键都不吃；
